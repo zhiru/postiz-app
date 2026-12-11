@@ -47,8 +47,8 @@ export interface ContinueProviderConfig<TItem, TSelection> {
   titleKey: string;
   titleDefault: string;
   emptyStateMessages: EmptyStateMessage[];
-  // Returns why an item can't be selected (rendered muted with a caption
-  // and an info tooltip), or undefined when it is selectable
+  // Returns why an item can't be selected (rendered unselectable with a
+  // caption and its explanation), or undefined when it is selectable
   getDisabledMessage?: (item: TItem) => DisabledItemMessage | undefined;
   getSelectionValue: (item: TItem) => TSelection;
   transformSaveData: (selection: TSelection) => any;
@@ -220,32 +220,52 @@ export function withContinueProvider<TItem, TSelection>(
               getSearchText ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-3'
             )}
           >
-            {visibleData.map((item) => (
-              <button
-                type="button"
-                key={getItemId(item)}
-                aria-pressed={selected(item)}
-                disabled={
-                  isSaving ||
-                  (multi && selections.length >= 50 && !selected(item))
-                }
-                className={clsx(
-                  'flex min-w-0 w-full gap-3 rounded-lg border p-3 text-textColor focus-visible:ring-2 focus-visible:ring-[var(--new-btn-primary)] disabled:opacity-50',
-                  getSearchText ? 'items-center text-left' : 'flex-col items-center text-center',
-                  selected(item)
-                    ? 'border-[var(--new-btn-primary)] bg-[var(--new-box-hover)]'
-                    : 'border-[var(--new-border)] hover:bg-[var(--new-box-hover)]'
-                )}
-                onClick={handleSelect(item)}
-              >
-                {renderItem(item, selected(item))}
-                {getSearchText && (
-                  <span aria-hidden="true" className="ml-auto shrink-0 text-xl">
-                    {selected(item) ? (multi ? '☑' : '●') : multi ? '☐' : '○'}
-                  </span>
-                )}
-              </button>
-            ))}
+            {visibleData.map((item) => {
+              const disabledMessage = getDisabledMessage?.(item);
+              return (
+                <button
+                  type="button"
+                  key={getItemId(item)}
+                  aria-pressed={disabledMessage ? undefined : selected(item)}
+                  aria-disabled={!!disabledMessage || undefined}
+                  disabled={
+                    isSaving ||
+                    (multi && selections.length >= 50 && !selected(item))
+                  }
+                  className={clsx(
+                    'flex min-w-0 w-full gap-3 rounded-lg border p-3 text-textColor focus-visible:ring-2 focus-visible:ring-[var(--new-btn-primary)] disabled:opacity-50',
+                    getSearchText ? 'items-center text-left' : 'flex-col items-center text-center',
+                    disabledMessage
+                      ? 'flex-wrap cursor-not-allowed border-[var(--new-border)]'
+                      : selected(item)
+                      ? 'border-[var(--new-btn-primary)] bg-[var(--new-box-hover)]'
+                      : 'border-[var(--new-border)] hover:bg-[var(--new-box-hover)]'
+                  )}
+                  onClick={disabledMessage ? undefined : handleSelect(item)}
+                >
+                  {renderItem(item, selected(item))}
+                  {getSearchText && !disabledMessage && (
+                    <span aria-hidden="true" className="ml-auto shrink-0 text-xl">
+                      {selected(item) ? (multi ? '☑' : '●') : multi ? '☐' : '○'}
+                    </span>
+                  )}
+                  {!!disabledMessage && (
+                    <span className="w-full whitespace-pre-line text-xs">
+                      <span className="block font-semibold">
+                        {t(
+                          disabledMessage.caption.key,
+                          disabledMessage.caption.text
+                        )}
+                      </span>
+                      {t(
+                        disabledMessage.tooltip.key,
+                        disabledMessage.tooltip.text
+                      )}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
           {!isLoading && !visibleData.length && (
             <p role="status" className="py-8 text-center text-sm">

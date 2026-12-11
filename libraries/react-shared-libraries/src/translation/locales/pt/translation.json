@@ -2700,6 +2700,8 @@
   "back_to_postiz": "Voltar ao Postiz",
   "not_selectable_page_not_granted_to_postiz": "Não é possível selecionar: o Postiz não tem acesso à Página",
   "you_did_not_grant_postiz_access_to_this_page": "Você não concedeu ao Postiz acesso a esta Página na janela de permissões do Facebook.\nReconecte o canal, clique em Editar configurações na tela do Facebook, escolha a opção de autorizar apenas as Páginas atuais e marque esta Página junto com as outras Páginas que você já conectou.",
+  "not_selectable_page_without_instagram": "Não é possível selecionar: esta Página do Facebook não tem Instagram vinculado",
+  "link_instagram_to_this_page": "A Meta devolveu esta Página sem uma conta profissional do Instagram.\nMude o Instagram para conta Empresarial ou de Criador de conteúdo, vincule-o a esta Página nas configurações da Página (Contas vinculadas > Instagram) e abra esta lista de novo. Um vínculo novo pode levar até 10 minutos para aparecer.",
   "ai_credits": "Créditos de IA",
   "add_credits": "Adicionar créditos",
   "add_video_credits": "Adicionar créditos de vídeo",

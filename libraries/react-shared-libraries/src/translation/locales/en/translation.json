@@ -2700,6 +2700,8 @@
   "back_to_postiz": "Back to Postiz",
   "not_selectable_page_not_granted_to_postiz": "Not selectable: page not granted to Postiz",
   "you_did_not_grant_postiz_access_to_this_page": "You did not grant Postiz access to this Page in the Facebook dialog.\nReconnect the channel, click Edit settings on the Facebook screen, choose to opt in to current Pages only, and tick this Page together with your other connected Pages.",
+  "not_selectable_page_without_instagram": "Not selectable: no Instagram account linked to this Facebook Page",
+  "link_instagram_to_this_page": "Meta returned this Page without a professional Instagram account.\nSwitch the Instagram account to Business or Creator, link it to this Page in the Page settings (Linked accounts > Instagram) and open this list again. A new link can take up to 10 minutes to appear.",
   "ai_credits": "AI Credits",
   "add_credits": "Add Credits",
   "add_video_credits": "Add video credits",
