@@ -609,6 +609,7 @@ export class IntegrationService {
       name: p.name,
       username: p.username,
       picture: p.picture,
+      disabledReason: p.disabledReason,
     }));
     await ioRedis.set(key, JSON.stringify(safe), 'EX', 600);
     return safe;

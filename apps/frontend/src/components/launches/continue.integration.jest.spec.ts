@@ -97,6 +97,29 @@ it('searches names, accents and @usernames, keeps selection and saves the origin
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(onCancel).toHaveBeenCalledTimes(1);
 });
+it('shows a Page without Instagram as not selectable with the reason', () => {
+  const onSave = jest.fn();
+  render(
+    React.createElement(InstagramContinue, {
+      initialData: [
+        ...accounts,
+        { id: 'page-3', pageId: '3', name: 'Unlinked Page', username: '', picture: { data: { url: '' } }, disabledReason: 'no_instagram_linked' },
+      ],
+      existingId: [],
+      onSave,
+    })
+  );
+  const page = screen.getByRole('button', { name: /Unlinked Page/ });
+  expect(page.getAttribute('aria-disabled')).toBe('true');
+  expect(page.textContent).toMatch(/no Instagram account linked/);
+  expect(page.textContent).toMatch(/Linked accounts > Instagram/);
+  fireEvent.click(page);
+  expect(page.getAttribute('aria-pressed')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Save' }).disabled).toBe(true);
+  expect(
+    screen.getByRole('button', { name: /Grupo Mali/ }).getAttribute('aria-disabled')
+  ).toBeNull();
+});
 it('excludes existing accounts and prevents changing or saving during a save', () => {
   render(
     React.createElement(InstagramContinue, {

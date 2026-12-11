@@ -7,7 +7,7 @@ interface InstagramItem {
   pageId: string;
   username: string;
   name: string;
-  disabledReason?: 'not_granted';
+  disabledReason?: 'not_granted' | 'no_instagram_linked';
   picture: {
     data: {
       url: string;
@@ -56,6 +56,17 @@ export const InstagramContinue = withContinueProvider<
             text: 'You did not grant Postiz access to this Page in the Facebook dialog.\nReconnect the channel, click Edit settings on the Facebook screen, choose to opt in to current Pages only, and tick this Page together with your other connected Pages.',
           },
         }
+      : item.disabledReason === 'no_instagram_linked'
+      ? {
+          caption: {
+            key: 'not_selectable_page_without_instagram',
+            text: 'Not selectable: no Instagram account linked to this Facebook Page',
+          },
+          tooltip: {
+            key: 'link_instagram_to_this_page',
+            text: 'Meta returned this Page without a professional Instagram account.\nSwitch the Instagram account to Business or Creator, link it to this Page in the Page settings (Linked accounts > Instagram) and open this list again. A new link can take up to 10 minutes to appear.',
+          },
+        }
       : undefined,
   getItemId: (item) => item.id,
   getSelectionValue: (item) => ({ id: item.id, pageId: item.pageId }),
@@ -63,11 +74,13 @@ export const InstagramContinue = withContinueProvider<
   isSelected: (item, selection) => selection?.id === item.id,
   renderItem: (item) => (
     <>
-      <img
-        className="h-12 w-12 shrink-0 rounded-full object-cover"
-        src={item.picture?.data?.url}
-        alt=""
-      />
+      {!!item.picture?.data?.url && (
+        <img
+          className="h-12 w-12 shrink-0 rounded-full object-cover"
+          src={item.picture.data.url}
+          alt=""
+        />
+      )}
       <span className="min-w-0 flex-1 break-words">
         <span className="block font-semibold">{item.name}</span>
         {item.username && (
