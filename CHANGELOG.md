@@ -7,6 +7,8 @@ Fork do [Postiz](https://github.com/gitroomhq/postiz-app) (AGPL-3.0).
 
 ## [Unreleased]
 
+- Corrigida a seleção do Instagram quando a mesma pessoa autoriza o Facebook Business em mais de um perfil da organização.
+
 - O login direto do Instagram usa as credenciais do produto Instagram Login. O login pelo Facebook Business exibe as permissões que a Meta deixou de conceder.
 
 - O seletor de grupos do calendário lista os grupos da organização, informa quando a lista está vazia e distingue criar um grupo de selecionar um existente.

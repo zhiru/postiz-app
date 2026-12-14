@@ -39,6 +39,10 @@ export const ContinueIntegration: FC<{
   const t = useT();
   const fetch = useFetch();
   const { extensionId, backendUrl } = useVariables();
+  const unavailableAuthorization = t(
+    'channel_authorization_unavailable',
+    'This authorization is unavailable in this profile. Return to the calendar, select the correct profile and start again.'
+  );
   const started = useRef(false);
   const active = useRef(true);
   const [error, setError] = useState(false);
@@ -138,6 +142,12 @@ export const ContinueIntegration: FC<{
             searchParams.authorization
           )}/accounts`
         );
+        if (response.status === HttpStatusCode.NotFound) {
+          if (!active.current) return;
+          setErrorMessage(unavailableAuthorization);
+          setError(true);
+          return;
+        }
         if (!response.ok) throw new Error('Unable to load authorized accounts');
         const pages = await response.json();
         if (!active.current) return;
@@ -311,15 +321,24 @@ export const ContinueIntegration: FC<{
             }`
           : `/integrations/public/provider/${twoStepState.integrationId}/connect`;
 
-        const body = JSON.stringify({ ...modifiedParams, ...data });
+        const body = JSON.stringify(
+          twoStepState.reusableAccountAuthorization
+            ? data
+            : { ...modifiedParams, ...data }
+        );
         let response = await fetch(endpoint, {
           method: 'POST',
           body,
         });
 
-        // Logged into another organization than the one the channel is added
-        // to (a connect link or an invite link): save it by the connection state
         if (logged && response.status === HttpStatusCode.NotFound) {
+          // An authenticated batch must stay in its profile. Only single-account invites can use the public route.
+          if (twoStepState.reusableAccountAuthorization) {
+            if (!active.current) return;
+            setErrorMessage(unavailableAuthorization);
+            setError(true);
+            return;
+          }
           response = await fetch(
             `/integrations/public/provider/${twoStepState.integrationId}/connect`,
             {
@@ -380,7 +399,16 @@ export const ContinueIntegration: FC<{
         if (active.current) setIsSaving(false);
       }
     },
-    [twoStepState, fetch, modifiedParams, provider, navigateOrShow]
+    [
+      twoStepState,
+      fetch,
+      modifiedParams,
+      provider,
+      navigateOrShow,
+      unavailableAuthorization,
+      logged,
+      t,
+    ]
   );
 
   const Provider = useMemo(() => {

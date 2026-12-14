@@ -27,6 +27,8 @@ A deterministic test with 47 Businesses, 33 distinct accounts and 100ms per requ
 
 ## Selecionar várias contas com a autorização salva
 
+Cada perfil guarda sua própria autorização pendente do Instagram via Facebook Business, mesmo quando a mesma pessoa administra várias páginas. Se o perfil mudar antes de salvar ou a autorização não estiver mais disponível, volte ao calendário e reinicie a seleção no perfil correto. A seleção em lote permanece na rota autenticada. Os convites públicos continuam aceitando uma única conta.
+
 Em **Adicionar canal → Instagram**, escolha **Usar autorização de…**. A plataforma carrega as contas permitidas por essa autorização, com busca por nome/@. Marque várias e use **Conectar selecionadas**. Cada conta recebe um resultado; contas já conectadas ficam intactas. Em falha parcial, tente novamente apenas as que falharam. A lista é reaproveitada por até 10 minutos para reduzir consultas.
 
 Use **Conectar ou renovar pela Meta** quando o acesso expirar/for revogado, precisar de outras permissões ou quiser usar outro usuário Meta. Não é necessário reabrir a Meta para cada conta já autorizada. A autorização deve pertencer ao mesmo perfil da plataforma; contas de outros perfis não são transferidas. O fluxo de convite público continua selecionando uma conta.
