@@ -10,6 +10,7 @@ import { continueProviderList } from '@gitroom/frontend/components/new-launch/pr
 import { IntegrationContext } from '@gitroom/frontend/components/launches/helpers/use.integration';
 import { newDayjs } from '@gitroom/frontend/components/layout/set.timezone';
 import { useVariables } from '@gitroom/react/helpers/variable.context';
+import { ToolTip } from '@gitroom/frontend/components/layout/top.tip';
 
 import {
   AccountConnectionResult,
@@ -38,6 +39,10 @@ export const ContinueIntegration: FC<{
   const t = useT();
   const fetch = useFetch();
   const { extensionId, backendUrl } = useVariables();
+  const unavailableAuthorization = t(
+    'channel_authorization_unavailable',
+    'This authorization is unavailable in this profile. Return to the calendar, select the correct profile and start again.'
+  );
   const started = useRef(false);
   const active = useRef(true);
   const [error, setError] = useState(false);
@@ -67,7 +72,9 @@ export const ContinueIntegration: FC<{
       if (returnURL) {
         // If returnURL exists, always redirect to it with the path params
         const params = path.includes('?') ? path.split('?')[1] : '';
-        push(params ? `${returnURL}?${params}` : returnURL);
+        // a returnURL of the public API may carry its own query string
+        const separator = returnURL.includes('?') ? '&' : '?';
+        push(params ? `${returnURL}${separator}${params}` : returnURL);
       } else if (logged) {
         // If logged in without returnURL, use normal navigation
         push(path);
@@ -135,6 +142,12 @@ export const ContinueIntegration: FC<{
             searchParams.authorization
           )}/accounts`
         );
+        if (response.status === HttpStatusCode.NotFound) {
+          if (!active.current) return;
+          setErrorMessage(unavailableAuthorization);
+          setError(true);
+          return;
+        }
         if (!response.ok) throw new Error('Unable to load authorized accounts');
         const pages = await response.json();
         if (!active.current) return;
@@ -308,10 +321,32 @@ export const ContinueIntegration: FC<{
             }`
           : `/integrations/public/provider/${twoStepState.integrationId}/connect`;
 
-        const response = await fetch(endpoint, {
+        const body = JSON.stringify(
+          twoStepState.reusableAccountAuthorization
+            ? data
+            : { ...modifiedParams, ...data }
+        );
+        let response = await fetch(endpoint, {
           method: 'POST',
-          body: JSON.stringify({ ...modifiedParams, ...data }),
+          body,
         });
+
+        if (logged && response.status === HttpStatusCode.NotFound) {
+          // An authenticated batch must stay in its profile. Only single-account invites can use the public route.
+          if (twoStepState.reusableAccountAuthorization) {
+            if (!active.current) return;
+            setErrorMessage(unavailableAuthorization);
+            setError(true);
+            return;
+          }
+          response = await fetch(
+            `/integrations/public/provider/${twoStepState.integrationId}/connect`,
+            {
+              method: 'POST',
+              body,
+            }
+          );
+        }
 
         if (
           response.status !== HttpStatusCode.Ok &&
@@ -364,7 +399,16 @@ export const ContinueIntegration: FC<{
         if (active.current) setIsSaving(false);
       }
     },
-    [twoStepState, fetch, modifiedParams, provider, navigateOrShow]
+    [
+      twoStepState,
+      fetch,
+      modifiedParams,
+      provider,
+      navigateOrShow,
+      unavailableAuthorization,
+      logged,
+      t,
+    ]
   );
 
   const Provider = useMemo(() => {
@@ -431,6 +475,7 @@ export const ContinueIntegration: FC<{
   if (twoStepState && Provider && !error) {
     return (
       <div className="flex flex-1 items-center justify-center text-white relative overflow-hidden">
+        <ToolTip />
         {/* Background gradient decoration */}
         <div className="absolute inset-0 opacity-30">
           <div className="absolute top-[20%] left-[10%] w-[300px] h-[300px] bg-[#612BD3] rounded-full blur-[120px]" />

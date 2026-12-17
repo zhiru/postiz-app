@@ -120,7 +120,10 @@ const linkedinCreds = {
 const ENV_MAPPING: Record<string, Record<string, string>> = {
   facebook: facebookCreds,
   instagram: facebookCreds,
-  'instagram-standalone': facebookCreds,
+  'instagram-standalone': {
+    clientId: 'INSTAGRAM_APP_ID',
+    clientSecret: 'INSTAGRAM_APP_SECRET',
+  },
   threads: facebookCreds,
   tiktok: {
     clientId: 'TIKTOK_CLIENT_ID',
@@ -230,7 +233,14 @@ export class IntegrationManager {
         credentialKey,
         profileId
       );
-      if (dbCredentials) {
+      if (provider === 'instagram-standalone') {
+        if (dbCredentials?.instagramAppId && dbCredentials.instagramAppSecret) {
+          return {
+            clientId: dbCredentials.instagramAppId,
+            clientSecret: dbCredentials.instagramAppSecret,
+          };
+        }
+      } else if (dbCredentials) {
         return dbCredentials;
       }
     }
@@ -380,6 +390,22 @@ export class IntegrationManager {
 
   getAllowedSocialsIntegrations() {
     return socialIntegrationList.map((p) => p.identifier);
+  }
+
+  // Providers that connect with a plain redirect to the platform - nothing to
+  // type or install first - so following a link is enough (the same ones the
+  // invite links of the add-channel screen offer)
+  getLinkableSocialsIntegrations() {
+    return socialIntegrationList
+      .filter(
+        (p) =>
+          !this.isHiddenProvider(p.identifier) &&
+          !p.externalUrl &&
+          !p.customFields &&
+          !p.isWeb3 &&
+          !p.isChromeExtension
+      )
+      .map((p) => p.identifier);
   }
   getSocialIntegration(integration: string): SocialProvider {
     if (this._neuraltalkProvider?.identifier === integration) {
