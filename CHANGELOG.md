@@ -8,6 +8,8 @@ Fork do [Postiz](https://github.com/gitroomhq/postiz-app) (AGPL-3.0).
 ## [Unreleased]
 
 - Navegação do Mali Posts com ícones e rótulos lado a lado, cabeçalho compacto e menu móvel acessível. O calendário ganhou um tour opcional com dados fictícios. A prévia usa um avatar padrão quando a imagem do canal está ausente ou indisponível.
+- Super administradores podem convidar outro super administrador em Configurações > Equipe. A opção só aparece para quem já é super administrador e o servidor recusa o convite vindo de administrador ou usuário.
+- Corrigida a seleção do Instagram quando a mesma pessoa autoriza o Facebook Business em mais de um perfil da organização.
 
 - O login direto do Instagram usa as credenciais do produto Instagram Login. O login pelo Facebook Business exibe as permissões que a Meta deixou de conceder.
 

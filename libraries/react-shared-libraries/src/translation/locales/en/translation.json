@@ -2350,6 +2350,7 @@
   "channel_search_placeholder": "Type a name or @username",
   "channel_search_empty": "No accounts found. Try another name or @username.",
   "channel_back_calendar": "Back to calendar",
+  "channel_authorization_unavailable": "This authorization is unavailable in this profile. Return to the calendar, select the correct profile and start again.",
   "channel_connection_restart": "This connection expired or was cancelled. Return to the calendar and connect the channel again.",
   "channel_connection_network_error": "We could not finish connecting. Check your connection and start again from the calendar.",
   "channel_connection_save_error": "We could not confirm that the account was saved. Check the calendar before connecting it again.",

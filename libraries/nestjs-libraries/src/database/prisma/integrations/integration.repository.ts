@@ -472,7 +472,7 @@ export class IntegrationRepository {
     name: string,
     picture: string | undefined,
     type: 'article' | 'social',
-    internalId: string,
+    providerAccountId: string,
     provider: string,
     token: string,
     refreshToken = '',
@@ -501,6 +501,12 @@ export class IntegrationRepository {
           ]),
         }
       : {};
+    // Facebook returns the same user ID across profiles until an Instagram account is selected.
+    const pendingInstagram =
+      provider === 'instagram' && isBetweenSteps && /^\d+$/.test(providerAccountId);
+    const internalId = pendingInstagram
+      ? `pending_instagram_${profileId || 'none'}_${providerAccountId}`
+      : providerAccountId;
     const upsert = await this._integration.model.integration.upsert({
       where: {
         organizationId_internalId: {
@@ -540,7 +546,7 @@ export class IntegrationRepository {
           : {}),
         ...(customInstanceDetails ? { customInstanceDetails } : {}),
         type: type as any,
-        ...(!refresh
+        ...(!refresh || pendingInstagram
           ? {
               inBetweenSteps: isBetweenSteps,
             }

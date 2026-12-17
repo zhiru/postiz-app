@@ -2350,6 +2350,7 @@
   "channel_search_placeholder": "Digite um nome ou @usuário",
   "channel_search_empty": "Nenhuma conta encontrada. Tente outro nome ou @usuário.",
   "channel_back_calendar": "Voltar ao calendário",
+  "channel_authorization_unavailable": "Esta autorização não está disponível neste perfil. Volte ao calendário, selecione o perfil correto e tente de novo.",
   "channel_connection_restart": "Esta conexão expirou ou foi cancelada. Volte ao calendário e conecte o canal novamente.",
   "channel_connection_network_error": "Não foi possível concluir a conexão. Verifique sua conexão e recomece pelo calendário.",
   "channel_connection_save_error": "Não foi possível confirmar se a conta foi salva. Confira o calendário antes de conectar novamente.",
