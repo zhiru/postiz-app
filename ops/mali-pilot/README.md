@@ -1,0 +1,19 @@
+# Pilot account reads
+
+The base Compose stack stays offline. The optional `compose.reader.yaml` overlay grants outbound access only to a separate reader. It has no HTTP port, database connection or job queue. The backend sees a Unix socket and never receives provider credentials. Keep publishing and automation workers disabled. Never place live grants in the pilot application database.
+
+## Deployment
+
+1. Use an isolated pilot project with only approved test users. Match the backend and reader user IDs. Set the same Compose project name for the base file and override.
+2. Install `reader.cjs` as `release/reader.cjs` under the deployment root. Keep that root outside any public web directory. Under its private, access-controlled `private/connection-read` directory, provision `reader.key` and `accounts.safe` as read-only files for the reader. Create an empty `run` directory accessible only to the reader and backend user. Never commit these files, log their contents or expose them in container environment variables.
+3. The trusted provisioner should verify provider ownership first. Enroll only the required provider fields per account, indexed by the pilot organization, profile and channel IDs. Use a fresh 32-byte deployment key and an authenticated AES-256-GCM envelope. The file contains a 12-byte random nonce, the encrypted UTF-8 JSON array and the 16-byte tag. The associated data is `pilot/read/v1`. See the synthetic test in `reader.spec.cjs`. Use independent test grants where possible. Do not copy the source application's encryption key.
+4. Validate the merged configuration and mounts before enabling the overlay. Only the reader joins the outbound network. Never put another application on it. The socket directory is mounted read-only by the backend. Preserve read-only mounts for both credential files. Deploy the matching frontend, backend and reader together.
+5. Run `node --test ops/mali-pilot/reader.spec.cjs` and the studio tests. Check access as a manager, reject a mismatched brand and verify the publication queues remain idle. The local readiness check never contacts a provider.
+
+## Operation
+
+Managers explicitly request an account read. Each connection is enrolled for exactly one brand. Returned values are limited to status, timestamps and numeric counts. The reader uses fixed endpoints and returns no captions, inbox contents or business locations. Google can obtain a short-lived access token via the OAuth token endpoint. No other refresh flow is enabled. Incomplete connections can verify the account without selecting a business or social profile. Expired grants remain disconnected until separately authorized.
+
+The reader coalesces concurrent checks. It caches normal results for two minutes, rate limits for fifteen minutes and paid requests for a day in memory. X lookups require explicit confirmation when there is no cached result. Recreating the reader clears this cache. Never use a paid connection for automated probes.
+
+For a credential change, replace the encrypted manifest and key together through the trusted provisioner and recreate the reader. To disable network reads, return to the base Compose configuration, recreate only the backend without the socket, then stop the isolated reader. Do not revoke shared credentials. Local media and simulated reviews work independently of the reader.

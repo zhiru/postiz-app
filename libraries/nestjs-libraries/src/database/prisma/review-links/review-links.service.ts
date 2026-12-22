@@ -38,13 +38,13 @@ export function localFile(raw: unknown, origin = process.env.FRONTEND_URL) {
     ? path
     : null;
 }
-type Asset = {
+export type Asset = {
   path: string | null;
   alt: string;
   video: boolean;
   duration?: number;
 };
-function items(p: PilotDraft): Asset[] {
+export function localReviewMedia(p: Pick<PilotDraft, 'image'>): Asset[] {
   try {
     if (!p.image) return [];
     const media = JSON.parse(p.image);
@@ -109,7 +109,7 @@ export class ReviewLinksService {
   async list(s: BrandScope) {
     const posts = (await this.repository.load(s)).map((p) => ({
       p,
-      files: items(p),
+      files: localReviewMedia(p),
     }));
     const allowed = await this.repository.mediaPaths(
       s,
@@ -179,7 +179,7 @@ export class ReviewLinksService {
       throw new ConflictException(
         'A publicação mudou. Atualize e confira a nova versão antes de compartilhar.',
       );
-    const files = items(draft);
+    const files = localReviewMedia(draft);
     if (files.some((f) => !f.path))
       throw new BadRequestException(
         'Para a revisão, use mídias locais da marca.',
@@ -212,7 +212,7 @@ export class ReviewLinksService {
           throw new ConflictException(
             'A publicação mudou. Peça um novo link para ver a versão atual.',
           );
-        const media = items(p);
+        const media = localReviewMedia(p);
         const edition = p.comments[0]?.reviewEdition ?? 1;
         const sequence = p.comments[0]?.reviewSequence ?? 0;
         if (!link.studioProfileId || media.some((m) => !m.path))

@@ -5,6 +5,8 @@ import { useT } from '@gitroom/react/translation/get.transation.service.client';
 import {
   RefreshCw,
   History,
+  Images,
+  ListPlus,
   Trash2,
   X,
   CircleOff,
@@ -172,15 +174,37 @@ export function Publications() {
   const data = useData<Published[]>('published');
   const [id, channel] = useState(''),
     [query, search] = useState('');
+  const [limit, show] = useState(20);
+  const [type, chooseType] = useState('all');
   if (data.error || !data.data)
     return <Loading error={data.error} retry={() => void data.mutate()} />;
   const normalize = (str: string) =>
     str.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
-  const list = data.data.filter(
+  const matching = data.data.filter(
     (v) =>
       (!id || v.channelId === id) &&
       normalize(v.caption).includes(normalize(query)),
   );
+
+  const local = data.data.some((p) => p.media !== undefined);
+  const mediaType = (p: Published) => {
+    const files = p.media;
+    if (!files?.some((f) => f.path)) return 'none';
+    if (files.length > 1) return 'album';
+    return files[0].video ? 'video' : 'image';
+  };
+  const buckets = [
+    { id: 'all', name: t('ms_history_all', 'All publications') },
+    { id: 'available', name: t('ms_history_attached', 'With media') },
+    { id: 'album', name: t('ms_history_carousels', 'Carousels') },
+    { id: 'video', name: t('ms_videos', 'Videos') },
+    { id: 'image', name: t('ms_history_images', 'Single images') },
+    { id: 'none', name: t('ms_history_none', 'Without media') },
+  ];
+  const matches = (p: Published, key: string) =>
+    key === 'all' ||
+    (key === 'available' ? mediaType(p) !== 'none' : mediaType(p) === key);
+  const list = local ? matching.filter((p) => matches(p, type)) : matching;
   return (
     <>
       <Box
@@ -192,10 +216,15 @@ export function Publications() {
         }
       >
         <p>
-          {t(
-            'ms_imported_examples_are_simulated_local_removal_hides_the_it',
-            'Imported examples are simulated. Local removal hides the item here. Network removal keeps a record here and simulates removing the original.',
-          )}
+          {local
+            ? t(
+                'ms_history_help',
+                'Media opens from the local library. Nothing here is published or deleted on social networks.',
+              )
+            : t(
+                'ms_imported_examples_are_simulated_local_removal_hides_the_it',
+                'Imported examples are simulated. Local removal hides the item here. Network removal keeps a record here and simulates removing the original.',
+              )}
         </p>
         <div className={s.columns}>
           <Pick
@@ -205,7 +234,10 @@ export function Publications() {
               ...home.channels.map((v) => ({ id: v.id, name: labelOf(v) })),
             ]}
             value={id}
-            onChange={channel}
+            onChange={(v) => {
+              channel(v);
+              show(20);
+            }}
           />
           <label>
             {t('ms_search_captions', 'Search captions')}
@@ -213,19 +245,121 @@ export function Publications() {
               type="search"
               maxLength={180}
               value={query}
-              onChange={(e) => search(e.target.value)}
+              onChange={(e) => {
+                search(e.target.value);
+                show(20);
+              }}
             />
           </label>
         </div>
+        {local && (
+          <Pick
+            label={t('ms_history_avail', 'Media filter')}
+            value={type}
+            options={buckets.map((b) => ({
+              id: b.id,
+              name:
+                b.name +
+                ' · ' +
+                matching
+                  .filter((p) => matches(p, b.id))
+                  .length.toLocaleString('pt-BR'),
+            }))}
+            onChange={(kind) => {
+              chooseType(kind);
+              show(20);
+            }}
+          />
+        )}
         {!list.length && (
           <Empty>
             {t('ms_no_publications_to_display', 'No publications to display.')}
           </Empty>
         )}
-        {list.map((p) => (
+        {list.slice(0, limit).map((p) => (
           <Post key={p.id} item={p} />
         ))}
+        {list.length > limit && (
+          <Button icon={ListPlus} onClick={() => show(limit + 20)}>
+            {t('ms_history_more', 'Show more publications')} · {limit} /{' '}
+            {list.length}
+          </Button>
+        )}
       </Box>
+    </>
+  );
+}
+
+function HistoryMedia({ files }: { files: NonNullable<Published['media']> }) {
+  const t = useT();
+  const [open, toggle] = useState(false);
+  const [page, select] = useState(0);
+  const [bad, fail] = useState<number>();
+  const item = files[page];
+  const label = t('ms_history_see', 'View media');
+  if (!files.length)
+    return <small>{t('ms_history_absent', 'No local media')}</small>;
+  return (
+    <>
+      <div className={s.actions}>
+        <Button
+          icon={open ? X : Images}
+          aria-expanded={open}
+          onClick={() => {
+            fail(undefined);
+            toggle(!open);
+          }}
+        >
+          {open ? t('ms_history_close', 'Close media') : label} · {files.length}
+        </Button>
+      </div>
+      {open && (
+        <div className={s.preview}>
+          <div>
+            {!item?.path || bad === page ? (
+              <p role="alert">
+                {t('ms_history_missing', 'This file is unavailable.')}
+              </p>
+            ) : item.video ? (
+              <video
+                key={item.path}
+                src={item.path}
+                controls
+                playsInline
+                preload="metadata"
+                aria-label={item.alt || label}
+                onError={() => fail(page)}
+              />
+            ) : (
+              <img
+                key={item.path}
+                src={item.path}
+                alt={item.alt || label + ' ' + (page + 1)}
+                onError={() => fail(page)}
+              />
+            )}
+          </div>
+          {files.length > 1 && (
+            <div className={s.row}>
+              <Button
+                icon={ChevronLeft}
+                aria-label={t('ms_history_previous', 'Previous media')}
+                disabled={!page}
+                onClick={() => select(page - 1)}
+              />
+              <span aria-live="polite">
+                {page + 1} / {files.length}
+              </span>
+              <Button
+                icon={ChevronRight}
+                aria-label={t('ms_history_next', 'Next media')}
+                disabled={page + 1 >= files.length}
+                onClick={() => select(page + 1)}
+              />
+            </div>
+          )}
+        </div>
+      )}
     </>
   );
 }
@@ -243,6 +377,7 @@ function Post({ item: p }: { item: Published }) {
         <small>{when(p.date)} · Brasília</small>
       </div>
       <div className={s.copy}>{plain(p.caption)}</div>
+      {p.media && <HistoryMedia files={p.media} />}
       <div className={s.row}>
         {p.removed ? (
           <span className={s.warning}>

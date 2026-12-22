@@ -5,6 +5,8 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { get } from 'node:http';
+import { z } from 'zod';
 import { timingSafeEqual } from 'node:crypto';
 import { ProfileService } from '../profiles/profile.service';
 import { Prisma, ProfileRole } from '../generated/client';
@@ -18,6 +20,78 @@ import {
 } from './studio.repository';
 import { reviewCode, tokenDigest } from '../review-links/review-links.service';
 import { ClientInput, ControlInput } from '../../../dtos/studio/studio.dto';
+
+// The pilot backend has no internet route. Only the separate reader owns grants.
+const reading = z.strictObject({
+  state: z.enum([
+    'ok',
+    'setup',
+    'mismatch',
+    'forbidden',
+    'reconnect',
+    'wait',
+    'unavailable',
+    'credit',
+    'insufficient',
+  ]),
+  publications: z.number().int().nonnegative().optional(),
+  audience: z.number().int().nonnegative().optional(),
+  latest: z.iso.datetime().optional(),
+  checkedAt: z.iso.datetime().optional(),
+});
+export function canReadConnections(s: ActorScope) {
+  return (
+    process.env.MALI_PILOT === 'true' &&
+    process.env.MALI_STUDIO_LOCAL === 'true' &&
+    process.env.MALI_CONNECTION_READER === 'true' &&
+    ['OWNER', 'MANAGER'].includes(s.role)
+  );
+}
+async function readConnection(s: ActorScope, id: string, allowCost = false) {
+  const ids = [s.organizationId, s.profileId, id];
+  if (!ids.every((k) => /^[a-z0-9_-]{1,90}$/i.test(k)))
+    throw new ForbiddenException();
+  const failed = { state: 'unavailable' as const };
+  try {
+    return await new Promise<z.infer<typeof reading>>((resolve) => {
+      const req = get(
+        {
+          socketPath: '/run/connection-read/reader.sock',
+          path: '/v1/' + ids.join('/'),
+          agent: false,
+          headers: { 'X-Allow-Cost': allowCost ? '1' : '0' },
+          signal: AbortSignal.timeout(20500),
+        },
+        (res) => {
+          let text = '';
+          res.setEncoding('utf8');
+          res.on('error', () => resolve(failed));
+          res.on('data', (chunk: string) => {
+            text += chunk;
+            if (text.length > 1024) {
+              resolve(failed);
+              res.destroy();
+            }
+          });
+          res.on('end', () => {
+            try {
+              resolve(
+                res.statusCode === 200
+                  ? reading.parse(JSON.parse(text))
+                  : failed,
+              );
+            } catch {
+              resolve(failed);
+            }
+          });
+        },
+      );
+      req.on('error', () => resolve(failed));
+    });
+  } catch {
+    return failed;
+  }
+}
 
 const networks = [
   'instagram',
@@ -113,6 +187,7 @@ export class StudioControlService {
     ]);
     return {
       profiles: visible.map(({ id, name }) => ({ id, name })),
+      reader: canReadConnections(s),
       admin: s.orgRole !== 'USER',
       hasKey: !!own?.apiKey,
       invites,
@@ -239,6 +314,14 @@ export class StudioControlService {
       return this.store.atomic((tx) => this.connect(tx, s, b.account));
     if (!('id' in b)) throw new BadRequestException();
     const source = await this.store.channel(s, b.id);
+    if (b.action === 'inspect-account') {
+      if (
+        !canReadConnections(s) ||
+        source.internalId.startsWith('studio-local-')
+      )
+        throw new ForbiddenException();
+      return readConnection(s, source.id, b.allowCost);
+    }
     if (!source.internalId.startsWith('studio-local-'))
       throw new ForbiddenException('O canal do piloto é protegido.');
     if (b.action === 'move') {

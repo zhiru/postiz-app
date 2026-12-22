@@ -5,6 +5,8 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
+import { ReviewLinksRepository } from '../review-links/review-links.repository';
+import { localReviewMedia } from '../review-links/review-links.service';
 import { randomUUID } from 'node:crypto';
 import { SocialInput } from '../../../dtos/studio/studio.dto';
 import {
@@ -84,6 +86,7 @@ export class StudioSocialService {
     private readonly repo: SocialCommentsRepository,
     private readonly report: StudioReportService,
     private readonly status: StudioStatusService,
+    private readonly assets: ReviewLinksRepository,
   ) {}
   async published(s: BrandScope) {
     const list = await this.store.read.post.findMany({
@@ -91,13 +94,35 @@ export class StudioSocialService {
       select: safePost,
       orderBy: { publishDate: 'desc' },
     });
-    return list.map((p) => ({
+    const history =
+      process.env.MALI_PILOT === 'true' &&
+      process.env.MALI_STUDIO_LOCAL === 'true'
+        ? list.map(localReviewMedia)
+        : undefined;
+    const allowed = history
+      ? await this.assets.mediaPaths(
+          s,
+          history.flatMap((files) =>
+            files.flatMap((f) => (f.path ? [f.path] : [])),
+          ),
+        )
+      : new Set<string>();
+    return list.map((p, index) => ({
       id: p.id,
       caption: p.content,
       date: p.publishDate,
       channel: p.integration.name,
       channelId: p.integrationId,
       format: postFormat(p.settings, p.image),
+      ...(history
+        ? {
+            media: history[index].map((file) =>
+              file.path && allowed.has(file.path)
+                ? file
+                : { path: null, alt: '', video: false },
+            ),
+          }
+        : {}),
       imported: p.importedFromPlatform,
       canRemove: allowRemote(p),
       removed: !!p.remoteDeletedAt,

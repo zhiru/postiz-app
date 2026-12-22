@@ -31,6 +31,7 @@ import {
   when,
   roleName,
   labelOf,
+  num,
   type Shared,
   type Channel,
 } from './common';
@@ -56,6 +57,7 @@ type Invite = {
   expiresAt: string;
 };
 type Control = {
+  reader?: boolean;
   invites: Invite[];
   admin: boolean;
   hasKey: boolean;
@@ -360,30 +362,160 @@ export function Team() {
   );
 }
 
+type AccountRead = {
+  state:
+    | 'ok'
+    | 'setup'
+    | 'reconnect'
+    | 'mismatch'
+    | 'wait'
+    | 'forbidden'
+    | 'credit'
+    | 'insufficient'
+    | 'unavailable';
+  publications?: number;
+  audience?: number;
+  latest?: string;
+  checkedAt?: string;
+};
+
+function AccountReading({ c }: { c: Channel }) {
+  const t = useT(),
+    { run } = usePanel();
+  const [reading, setReading] = useState<AccountRead>();
+  const [waiting, wait] = useState(false);
+  const paid = reading?.state === 'credit';
+  const message = {
+    ok: t('ms_read_ok', 'Read access confirmed'),
+    setup: t(
+      'ms_read_setup',
+      'Account verified. Profile or location selection is pending.',
+    ),
+    reconnect: t(
+      'ms_read_expired',
+      'Access expired. Authorize this account separately for testing.',
+    ),
+    forbidden: t('ms_read_denied', 'The provider did not allow this read.'),
+    mismatch: t(
+      'ms_read_mismatch',
+      'The provider returned a different account.',
+    ),
+    wait: t('ms_read_quota', 'The provider limits requests. Try again later.'),
+    unavailable: t('ms_read_error', 'No response. Try again later.'),
+    credit: t(
+      'ms_read_paid',
+      'The provider charges for account lookups. No credits used.',
+    ),
+    insufficient: t('ms_read_funds', 'No credits available for this lookup.'),
+  };
+  async function checkAccount() {
+    if (
+      paid &&
+      !window.confirm(
+        t(
+          'ms_read_paid_confirm',
+          'Use existing API credits to check this account once?',
+        ),
+      )
+    )
+      return;
+    wait(true);
+    try {
+      const data = await run<AccountRead>('control', {
+        action: 'inspect-account',
+        id: c.id,
+        ...(paid ? { allowCost: true } : {}),
+      });
+      setReading(data || { state: 'unavailable' });
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <>
+      <div role="status" aria-live="polite">
+        {reading && (
+          <>
+            <div className={s.between}>
+              <strong>{message[reading.state]}</strong>
+              {reading.checkedAt && <small>{when(reading.checkedAt)}</small>}
+            </div>
+            {reading.state === 'ok' && (
+              <div className={s.row}>
+                {reading.publications != null && (
+                  <small>
+                    {t('ms_read_posts', 'Publications')} ·{' '}
+                    {num(reading.publications)}
+                  </small>
+                )}
+                {reading.audience != null && (
+                  <small>
+                    {t('ms_read_audience', 'Followers or subscribers')} ·{' '}
+                    {num(reading.audience)}
+                  </small>
+                )}
+                {reading.latest && (
+                  <small>
+                    {t('ms_read_last', 'Latest publication')} ·{' '}
+                    {when(reading.latest)}
+                  </small>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+      <div className={s.actions}>
+        <Button
+          icon={ShieldCheck}
+          disabled={waiting}
+          aria-busy={waiting}
+          onClick={checkAccount}
+        >
+          {waiting
+            ? t('ms_read_live', 'Reading account…')
+            : paid
+              ? t('ms_read_paid_action', 'Use credits to check')
+              : t('ms_read_now', 'Check account')}
+        </Button>
+      </div>
+    </>
+  );
+}
+
 function ChannelActions({ c, data }: { c: Channel; data: Control }) {
   const t = useT(),
     { home, run } = usePanel();
   const [dest, setDest] = useState('');
   const choices = data.profiles.filter((p) => p.id !== home.profile.id);
   const owned = data.accounts.some((a) => a.channel === c.id);
+  const live = data.reader && !owned;
   return (
     <article className={s.line}>
       <div className={s.between}>
-        <strong>{labelOf(c)}</strong>
-        <span className={c.disabled || c.refreshNeeded ? s.warning : s.good}>
-          {c.disabled
-            ? t('ms_paused', 'Paused')
-            : c.refreshNeeded
-              ? t('ms_review_connection', 'Review connection')
-              : t('ms_active', 'Active')}
-        </span>
+        <strong>
+          {live ? labelOf(c).replace(/ · Simulação$/, '') : labelOf(c)}
+        </strong>
+        {live ? (
+          <span className={s.tag}>{t('ms_read_access', 'Read only')}</span>
+        ) : (
+          <span className={c.disabled || c.refreshNeeded ? s.warning : s.good}>
+            {c.disabled
+              ? t('ms_paused', 'Paused')
+              : c.refreshNeeded
+                ? t('ms_review_connection', 'Review connection')
+                : t('ms_active', 'Active')}
+          </span>
+        )}
       </div>
       <p>
-        {[c.providerIdentifier, c.profile && '@' + c.profile]
+        {[c.providerIdentifier, c.profile && '@' + c.profile.replace(/^@/, '')]
           .filter(Boolean)
           .join(' · ')}
       </p>
-      {owned ? (
+      {live ? (
+        <AccountReading c={c} />
+      ) : owned ? (
         <div className={s.actions}>
           <Button
             icon={c.disabled ? PlugZap : Pause}
@@ -506,8 +638,34 @@ export function Channels() {
     choices.find((c) => c.id === account) ||
     choices.find((c) => !c.used) ||
     choices[0];
+  const channelList = (
+    <Box
+      title={t('ms_channels_for_this_brand', 'Channels for this brand')}
+      aside={
+        <Jump href="/channels">
+          {t('ms_channel_settings', 'Channel settings')}
+        </Jump>
+      }
+    >
+      {data.reader && (
+        <p>
+          {t(
+            'ms_read_intro',
+            'Check real account data without publishing. The result shows when the account was checked.',
+          )}
+        </p>
+      )}
+      {home.channels.map((c) => (
+        <ChannelActions key={c.id} data={data} c={c} />
+      ))}
+      {!home.channels.length && (
+        <p>{t('ms_no_connected_channels', 'No connected channels.')}</p>
+      )}
+    </Box>
+  );
   return (
     <>
+      {data.reader && channelList}
       <Box title={t('ms_zernio_directory', 'Zernio directory')} icon={Plug}>
         <p>
           {t(
@@ -581,21 +739,7 @@ export function Channels() {
           </>
         )}
       </Box>
-      <Box
-        title={t('ms_channels_for_this_brand', 'Channels for this brand')}
-        aside={
-          <Jump href="/channels">
-            {t('ms_channel_settings', 'Channel settings')}
-          </Jump>
-        }
-      >
-        {home.channels.map((c) => (
-          <ChannelActions key={c.id} data={data} c={c} />
-        ))}
-        {!home.channels.length && (
-          <p>{t('ms_no_connected_channels', 'No connected channels.')}</p>
-        )}
-      </Box>
+      {!data.reader && channelList}
       <History
         data={data}
         kind="channel"

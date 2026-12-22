@@ -60,6 +60,7 @@ export type Published = {
   imported: boolean;
   removed: boolean;
   canRemove: boolean;
+  media?: { path: string | null; alt: string; video: boolean }[];
 };
 export const labelOf = (c: Channel) => c.customName || c.name;
 export const num = (n: number) =>
@@ -202,7 +203,7 @@ export function Actions({
       const data = await response.json();
       if (success) notice(success);
       if (
-        !['search', 'check-key', 'models'].includes(
+        !['search', 'check-key', 'models', 'inspect-account'].includes(
           (body as { action?: string }).action || '',
         )
       )

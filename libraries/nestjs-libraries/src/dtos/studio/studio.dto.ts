@@ -118,6 +118,11 @@ export const controlInput = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('check-key'), key: required(300) }),
   z.strictObject({ action: z.enum(['connect', 'request']), account: id }),
   z.strictObject({ action: z.literal('move'), id, target: id }),
+  z.strictObject({
+    action: z.literal('inspect-account'),
+    id,
+    allowCost: z.literal(true).optional(),
+  }),
   z.strictObject({ action: z.enum(['disconnect', 'restore']), id }),
 ]);
 export type ControlInput = z.infer<typeof controlInput>;
