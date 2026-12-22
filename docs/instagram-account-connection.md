@@ -10,6 +10,8 @@ Cancelled or expired authorization, network failures and requests stalled for on
 
 For Facebook Login, Meta must expose a Facebook Page linked to the professional Instagram account. Confirm the Page connection, the person's Page access and the accounts selected during authorization. Start a new connection from the calendar; preserve working channels.
 
+A Facebook Page returned by Meta without a professional Instagram account is listed after the connectable accounts as not selectable, with the reason and the steps: switch the Instagram account to Business or Creator, link it to that Page (Page settings > Linked accounts > Instagram) and open the list again. A saved-authorization list is reused for up to 10 minutes, so a new link can take that long to appear. These Pages cannot be saved: the server only accepts numeric Instagram account identifiers.
+
 [Meta documentation](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-facebook-login/business-login-for-instagram)
 
 This update does not alter schema, synchronization, automations, webhooks or credential settings.

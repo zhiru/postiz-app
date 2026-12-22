@@ -927,6 +927,57 @@ describe('InstagramProvider.pages usernames', () => {
   });
 });
 
+describe('InstagramProvider.pages without a linked Instagram', () => {
+  const data = {
+    data: [
+      {
+        id: '111',
+        name: 'Linked Page',
+        instagram_business_account: { id: '900', name: 'Linked', username: 'linked', profile_picture_url: 'https://example.com/a.jpg' },
+      },
+      { id: '222', name: 'Unlinked Page', picture: { data: { url: 'https://example.com/p.jpg' } } },
+    ],
+  };
+  let request: jest.SpyInstance;
+  beforeEach(() => {
+    request = jest.spyOn(global, 'fetch').mockImplementation(
+      async (input) =>
+        ({
+          json: async () =>
+            String(input).includes('/me/accounts?') ? data : { data: [] as unknown[] },
+        } as Response)
+    );
+  });
+  afterEach(() => request.mockRestore());
+
+  it('lists the Page as not selectable after the connectable accounts', async () => {
+    const result = await new InstagramProvider().pages('test-token');
+    expect(result).toEqual([
+      {
+        pageId: '111', id: '900', name: 'Linked', username: 'linked',
+        picture: { data: { url: 'https://example.com/a.jpg' } },
+      },
+      {
+        pageId: '222', id: 'page-222', name: 'Unlinked Page', username: '',
+        picture: { data: { url: 'https://example.com/p.jpg' } },
+        disabledReason: 'no_instagram_linked',
+      },
+    ]);
+    // The placeholder id can never pass the connect validation
+    await expect(
+      new InstagramProvider().fetchPageInformation('test-token', result[1])
+    ).rejects.toThrow('Invalid account selection');
+  });
+
+  it('does not offer the Page when reconnecting a specific account', async () => {
+    const found = await (new InstagramProvider() as any).discoverPages(
+      'test-token',
+      '900'
+    );
+    expect(found.map((account: { id: string }) => account.id)).toEqual(['900']);
+  });
+});
+
 describe('InstagramProvider account discovery performance', () => {
   const account = (id: string) => ({ id, name: `Account ${id}`, username: `account${id}`, profile_picture_url: 'https://example.com/avatar.jpg',
   });
