@@ -14,6 +14,8 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
 } from '@gitroom/frontend/components/ui/icons';
+import { Skeleton } from '@gitroom/react/ui/skeleton';
+import { Pick } from './studio/pick';
 import s from './pilot-review.module.css';
 
 type Kind = 'APPROVAL' | 'COMMENT' | 'CHANGE_REQUEST' | 'REVISE';
@@ -41,7 +43,7 @@ type Draft = {
     simulatedFor: string | null;
   }[];
 };
-type Batch = { name: string; canConfirm: boolean; posts: Draft[] };
+type Batch = { name: string; canConfirm: boolean; posts: Draft[]; unavailable?: boolean };
 type Pending = {
   kind: Kind;
   position: number;
@@ -50,12 +52,26 @@ type Pending = {
   edition: number;
 };
 
-function usePilot() {
+type PilotBrand = { id: string; slug: string; name: string; isDefault: boolean };
+const studio = process.env.NEXT_PUBLIC_MALI_STUDIO === 'true';
+
+function usePilotBrands() {
+  const fetch = useFetch();
+  return useSWR<PilotBrand[]>(studio ? '/profiles' : null, async (key) => {
+    const res = await fetch(key);
+    if (!res.ok) throw new Error('Profiles unavailable');
+    return res.json();
+  }, { shouldRetryOnError: false });
+}
+
+function usePilot(profileId?: string) {
   const fetch = useFetch();
   return useSWR<Batch>(
-    '/pilot-reviews',
-    async (key) => {
-      const res = await fetch(key);
+    ['/pilot-reviews', profileId] as const,
+    async ([key]) => {
+      const res = await fetch(key, {
+        headers: profileId ? { showprofile: profileId } : {},
+      });
       if (!res.ok) throw new Error('Review unavailable');
       return res.json();
     },
@@ -109,7 +125,46 @@ function Mark({
 
 export function PilotReview() {
   const t = useT();
-  const { data, error, mutate } = usePilot();
+  const { data: brands, error, mutate } = usePilotBrands();
+  const slug = useSearchParams().get('marca');
+  const saved = typeof window !== 'undefined' && sessionStorage.getItem('maliActiveProfile');
+  const selected = slug !== null
+    ? brands?.find((p) => p.slug === slug)
+    : brands?.find((p) => p.id === saved) ?? brands?.find((p) => p.isDefault) ?? brands?.[0];
+  useEffect(() => {
+    if (selected) sessionStorage.setItem('maliActiveProfile', selected.id);
+  }, [selected]);
+
+  if (studio && (!selected || error)) {
+    return (
+      <main className={s.page}>
+        <div className={s.wrap}>
+          {error ? (
+            <p role="alert" className={s.error}>
+              {t('mali_profiles_error', 'Could not load profiles.')}
+              <button onClick={() => void mutate()}>{t('mp_retry', 'Try again')}</button>
+            </p>
+          ) : !brands ? (
+            <div role="status" aria-busy="true">
+              <Skeleton className="mb-4 h-6 w-32" />
+              <Skeleton className="h-11 w-full" />
+            </div>
+          ) : (
+            <p role="alert">
+              {t('mp_unavailable', 'This draft is unavailable for review.')}
+              <a href="/marca/revisao">{t('ms_brand_management', 'Brand management')}</a>
+            </p>
+          )}
+        </div>
+      </main>
+    );
+  }
+  return <BrandReviews key={selected?.id} brand={selected} brands={brands} />;
+}
+
+function BrandReviews({ brand, brands }: { brand?: PilotBrand; brands?: PilotBrand[] }) {
+  const t = useT();
+  const { data, error, mutate } = usePilot(brand?.id);
   const wanted = useSearchParams().get('post');
   const selected =
     wanted === null ? 0 : (data?.posts.findIndex((p) => p.id === wanted) ?? -1);
@@ -121,7 +176,8 @@ export function PilotReview() {
     window.history.replaceState(
       null,
       '',
-      '/piloto?post=' + encodeURIComponent(id),
+      '/piloto?post=' + encodeURIComponent(id) +
+        (brand ? '&marca=' + encodeURIComponent(brand.slug) : ''),
     );
     setNotice('');
     window.scrollTo({ top: 0, behavior: 'instant' });
@@ -163,6 +219,20 @@ export function PilotReview() {
           <h1>{t('mp_reviews', 'Approvals')}</h1>
           <span>{data?.name}</span>
         </div>
+        {brand && brands && (
+          <div className={s.picker}>
+            <Pick
+              label={t('mali_active_profile', 'Active brand')}
+              options={brands}
+              value={brand.id}
+              onChange={(id) => {
+                const next = brands.find((p) => p.id === id);
+                if (!next || next.id === brand.id) return;
+                window.location.assign('/piloto?marca=' + encodeURIComponent(next.slug));
+              }}
+            />
+          </div>
+        )}
         {error && (
           <p role="alert" className={s.error}>
             {t('mp_offline', 'Unable to refresh. Reconnect before confirming.')}{' '}
@@ -173,6 +243,11 @@ export function PilotReview() {
         )}
         {!data && !error && (
           <p role="status">{t('mp_loading', 'Loading drafts…')}</p>
+        )}
+        {data?.unavailable && active && (
+          <p role="alert" className={s.error}>
+            {t('mp_missing', 'Media unavailable. Reload before reviewing.')}
+          </p>
         )}
         {data && !active && (
           <p role="status">
@@ -218,6 +293,7 @@ export function PilotReview() {
               <DraftCard
                 key={active.id}
                 draft={active}
+                brand={brand}
                 confirm={data.canConfirm}
                 offline={!!error}
                 notify={setNotice}
@@ -239,12 +315,14 @@ export function PilotReview() {
 
 function DraftCard({
   draft: p,
+  brand,
   confirm,
   offline,
   notify,
   refresh,
 }: {
   draft: Draft;
+  brand?: PilotBrand;
   confirm: boolean;
   offline: boolean;
   notify: (v: string) => void;
@@ -269,7 +347,10 @@ function DraftCard({
   const trackWidth = useRef(0);
   const movie = useRef<HTMLVideoElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
-  const video = p.media[0].path.endsWith('.mp4');
+  const profileId = brand?.id;
+  const source = p.media[0].path;
+  const video = source.endsWith('.mp4');
+  const originalReel = source === '/uploads/pilot/reel.mp4';
   const time = formatDate(p.date);
   const labels: Record<Kind, string> = {
     CHANGE_REQUEST: t('mp_request', 'Request changes'),
@@ -339,7 +420,10 @@ function DraftCard({
     try {
       const res = await fetch('/pilot-reviews/' + p.id + '/review-comments', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(profileId ? { showprofile: profileId } : {}),
+        },
         body: JSON.stringify({
           kind: pending.kind,
           version: pending.version,
@@ -387,7 +471,14 @@ function DraftCard({
     <article className={s.grid}>
       <section className={s.preview}>
         <div className={s.account}>
-          <BrandMark className={s.avatar} />
+          {brand && !brand.isDefault ? (
+            <span className={s.avatar} aria-hidden="true">
+              {brand.name.trim().split(/\s+/u).slice(0, 2)
+                .map((word) => Array.from(word)[0]).join('').toLocaleUpperCase()}
+            </span>
+          ) : (
+            <BrandMark className={s.avatar} />
+          )}
           <div>
             <strong>@{p.channel.replace(/^@/, '')}</strong>
             <small>
@@ -403,8 +494,8 @@ function DraftCard({
             controls
             playsInline
             preload="metadata"
-            src={p.media[0].path}
-            poster="/uploads/pilot/capa.jpg"
+            src={originalReel ? source : source + '#t=0.001'}
+            poster={originalReel ? '/uploads/pilot/capa.jpg' : undefined}
             aria-label={p.title}
             onError={() => setFailed(true)}
           />

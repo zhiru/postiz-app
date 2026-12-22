@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '../generated/client';
-import { reviewFields } from '../posts/pilot-reviews.repository';
+import { pilotAsset, reviewFields } from '../posts/pilot-reviews.repository';
 import {
   brand,
   BrandScope,
@@ -39,7 +39,7 @@ export class ReviewLinksRepository {
   ) {
     const isPilot = s.profileId === process.env.MALI_PILOT_PROFILE;
     const paths = [...new Set(requested)].filter(
-      (path) => isPilot || !path.startsWith('/uploads/pilot/'),
+      (path) => !path.startsWith('/uploads/pilot/') || pilotAsset(path, s.profileId),
     );
     if (!paths.length) return new Set<string>();
     const origin = process.env.FRONTEND_URL || '';

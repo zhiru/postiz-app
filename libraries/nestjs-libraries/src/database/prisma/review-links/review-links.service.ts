@@ -15,7 +15,7 @@ import {
   sameEdition,
 } from '../posts/pilot-reviews.service';
 import { ReviewLinksRepository } from './review-links.repository';
-import type { PilotDraft } from '../posts/pilot-reviews.repository';
+import { pilotBatch, type PilotDraft } from '../posts/pilot-reviews.repository';
 
 export { reviewVersion };
 export const reviewCode = () => randomBytes(12).toString('base64url');
@@ -140,9 +140,7 @@ export class ReviewLinksService {
         media: available
           ? files.map(({ path, video, alt }) => ({ path, video, alt }))
           : [],
-        pilot:
-          p.batchId === process.env.MALI_PILOT_BATCH &&
-          s.profileId === process.env.MALI_PILOT_PROFILE,
+        pilot: !!p.batchId && p.batchId === pilotBatch(s.profileId),
         cover: available ? files[0]?.path : null,
         video: files[0]?.video,
         available,

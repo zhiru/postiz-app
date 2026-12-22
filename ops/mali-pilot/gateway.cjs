@@ -226,8 +226,18 @@ function targetAfterLogin(url) {
         : "")
     );
   }
-  const id =
-    url.searchParams.get("post") || url.pathname.match(/^\/p\/([\w-]+)$/)?.[1];
+  const shortPost = url.pathname.match(/^\/p\/([\w-]+)$/)?.[1];
+  const pilot = !!shortPost || url.pathname === "/piloto" ||
+    (url.pathname === "/entrar" && url.searchParams.get("ir") === "piloto");
+  if (pilot && url.searchParams.has("marca")) {
+    const brand = url.searchParams.get("marca");
+    const post = shortPost ?? url.searchParams.get("post");
+    if (!/^[a-z0-9_-]{1,90}$/.test(brand) ||
+        (post !== null && !/^[a-zA-Z0-9-]{1,64}$/.test(post)))
+      return "/piloto?post=indisponivel";
+    return "/piloto?marca=" + brand + (post ? "&post=" + post : "");
+  }
+  const id = url.searchParams.get("post") || shortPost;
   if (id && /^[a-zA-Z0-9-]{1,64}$/.test(id)) return "/piloto?post=" + id;
   if (url.searchParams.has("post") || url.pathname.startsWith("/p/"))
     return "/piloto?post=indisponivel";
@@ -244,6 +254,7 @@ function targetAfterLogin(url) {
 }
 function loginQuery(url) {
   const target = targetAfterLogin(url);
+  if (target.startsWith("/piloto?marca=")) return "?ir=piloto&" + target.slice(8);
   if (target.startsWith("/piloto?post=")) return target.slice(7);
   if (target.startsWith("/marca/"))
     return "?ir=marca-" + target.slice(7).replace("?post=", "&post=");

@@ -9,11 +9,12 @@ import {
 } from '@nestjs/common';
 import type { PilotReviewDto } from '../../../dtos/comments/pilot-review.dto';
 import { PilotReviewsService } from './pilot-reviews.service';
-import { PilotReviewsRepository } from './pilot-reviews.repository';
+import { pilotAsset, pilotBatch, PilotReviewsRepository } from './pilot-reviews.repository';
 import type { PilotDraft } from './pilot-reviews.repository';
 
 function sandbox(reel = false) {
   process.env.MALI_PILOT_BATCH = 'hml-fixture';
+  process.env.MALI_PILOT_PROFILE = 'profile';
   const post: PilotDraft = {
     id: 'draft',
     group: 'group',
@@ -41,6 +42,8 @@ function sandbox(reel = false) {
     assert.equal(query.where.profileId, 'profile');
     assert.equal(query.where.batchId, 'hml-fixture');
     assert.equal(query.where.integration.internalId, 'hml-fixture');
+    assert.equal(query.where.integration.token, 'pilot-offline');
+    assert.equal(query.where.integration.disabled, false);
     assert.equal(query.where.state, 'DRAFT');
     assert.equal(query.where.releaseURL, null);
     assert.equal(query.where.releaseId, null);
@@ -121,6 +124,61 @@ function sandbox(reel = false) {
 }
 
 describe('PostQueen pilot review', () => {
+  it('isolates each brand from the original pilot and other brands', async () => {
+    sandbox();
+    assert.equal(pilotBatch('profile'), 'hml-fixture');
+    assert.equal(pilotBatch('two'), 'hml-fixture-two');
+    assert.equal(pilotBatch(''), null);
+    const asset = '812e56fe-0708-43ca-b230-e9747a91deda.png';
+    const photo = '/uploads/pilot/brand-two-' + asset;
+    const sibling = '/uploads/pilot/brand-two-extra-' + asset;
+    assert.ok(pilotAsset(sibling, 'two-extra'));
+    assert.ok(!pilotAsset(sibling, 'two'));
+    assert.ok(pilotAsset(photo, 'two'));
+    assert.ok(!pilotAsset(photo, 'profile'));
+    assert.ok(!pilotAsset(photo, 'three'));
+    assert.ok(!pilotAsset('/uploads/pilot/reel.mp4', 'two'));
+    assert.ok(!pilotAsset('/uploads/pilot/brand-two-../slide.jpg', 'two'));
+    const queries: any[] = [];
+    const post = {
+      findMany: async (q: unknown) => { queries.push(q); return []; },
+      findFirst: async (q: unknown) => { queries.push(q); return null; },
+    };
+    const client = { model: { post, $transaction: (run: Function) => run({ post }) } };
+    const service = new PilotReviewsService(
+      new PilotReviewsRepository(client as never, client as never),
+    );
+    await service.list('org', 'two', 'Reviewer', 'MANAGER');
+    await assert.rejects(
+      service.decide('org', 'two', 'reviewer', 'MANAGER', 'not-this-brand',
+        { kind: 'APPROVAL', sequence: 0, version: 'other' } as PilotReviewDto),
+      NotFoundException,
+    );
+    assert.equal(queries.length, 2);
+    for (const { where } of queries) {
+      assert.equal(where.profileId, 'two');
+      assert.equal(where.integration.profileId, 'two');
+      assert.equal(where.batchId, 'hml-fixture-two');
+      assert.equal(where.integration.internalId, where.batchId);
+      assert.equal(where.integration.token, 'pilot-offline');
+      assert.equal(where.state, 'DRAFT');
+    }
+  });
+
+  it('keeps valid drafts visible when another draft has unreadable or cross-brand media', async () => {
+    const { post } = sandbox();
+    const service = new PilotReviewsService({
+      list: async () => [
+        { ...post, id: 'unreadable', image: '{' },
+        { ...post, id: 'foreign', image: JSON.stringify([{ path: '/uploads/pilot/brand-other-01.jpg' }]) },
+        post,
+      ],
+    } as never);
+    const batch = await service.list('org', 'profile', 'Reviewer', 'MANAGER');
+    assert.ok(batch.unavailable);
+    assert.deepEqual(batch.posts.map((p) => p.id), [post.id]);
+  });
+
   it('accepts a native upload URL only on this pilot and returns its local path', async () => {
     const previous = process.env.FRONTEND_URL;
     try {

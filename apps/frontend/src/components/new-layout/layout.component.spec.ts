@@ -47,8 +47,9 @@ describe('Mali navigation', () => {
     assert.doesNotMatch(layout, /autoCollapsed/);
   });
 
-  it('scopes approvals to the default studio profile and keeps the static comparison under More', () => {
-    assert.match(brand, /studio && current\?\.isDefault && approvalLink/);
+  it('keeps approvals available for the selected brand and the comparison under More', () => {
+    assert.match(brand, /studio && current && approvalLink/);
+    assert.doesNotMatch(brand, /current\?\.isDefault && approvalLink/);
     assert.match(rail, /withComparison && group\.key === 'more'[\s\S]*?path="\/comparativo\/"[\s\S]*?documentLink/);
   });
 });

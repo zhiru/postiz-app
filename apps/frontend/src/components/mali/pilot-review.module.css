@@ -79,6 +79,14 @@
   margin: auto;
   padding: 22px 0;
 }
+.picker {
+  max-width: 380px;
+  margin-bottom: 16px;
+}
+.picker :global(.select2-selection--single),
+.picker select {
+  min-height: 44px;
+}
 .banner {
   font-size: 14px;
   gap: 9px;
@@ -175,6 +183,14 @@
   border-radius: 50%;
   padding: 6px;
   background: var(--bg);
+}
+span.avatar {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: var(--brandHover);
+  font-size: 13px;
+  font-weight: 700;
 }
 .edition {
   margin-inline-start: auto;

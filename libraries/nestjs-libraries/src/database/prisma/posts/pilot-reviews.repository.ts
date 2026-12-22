@@ -1,9 +1,30 @@
 import { Injectable } from '@nestjs/common';
+import { isUUID } from 'class-validator';
 import { Prisma } from '@gitroom/nestjs-libraries/database/prisma/generated/client';
 import { PrismaRepository, PrismaTransaction } from '../prisma.service';
 
+// The original pilot keeps its batch. Each additional brand has a separate
+// offline channel because internalId is unique within an organization.
+export function pilotBatch(profileId: string) {
+  const batch = process.env.MALI_PILOT_BATCH;
+  const original = process.env.MALI_PILOT_PROFILE;
+  if (!batch?.startsWith('hml-') || !original || !profileId) return null;
+  return profileId === original ? batch : batch + '-' + profileId;
+}
+
+export function pilotAsset(path: string, profileId: string) {
+  if (!pilotBatch(profileId) || !/^\/uploads\/pilot\/[a-z0-9-]+\.(jpg|mp4|png)$/.test(path)) {
+    return false;
+  }
+  const scoped = '/uploads/pilot/brand-';
+  if (profileId === process.env.MALI_PILOT_PROFILE) return !path.startsWith(scoped);
+  // The asset UUID after the brand must be complete, even for IDs with a shared prefix.
+  const prefix = scoped + profileId + '-';
+  return path.startsWith(prefix) && isUUID(path.slice(prefix.length, -4));
+}
+
 function scope(organizationId: string, profileId: string) {
-  const batchId = process.env.MALI_PILOT_BATCH;
+  const batchId = pilotBatch(profileId);
   if (!batchId || !organizationId || !profileId)
     throw new Error('Missing review scope');
   return {
@@ -22,6 +43,8 @@ function scope(organizationId: string, profileId: string) {
       profileId,
       deletedAt: null,
       internalId: batchId,
+      token: 'pilot-offline',
+      disabled: false,
     },
   } satisfies Prisma.PostWhereInput;
 }

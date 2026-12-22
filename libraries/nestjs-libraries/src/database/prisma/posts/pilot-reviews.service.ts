@@ -10,6 +10,7 @@ import { ProfileRole } from '@gitroom/nestjs-libraries/database/prisma/generated
 import { PilotReviewDto } from '@gitroom/nestjs-libraries/dtos/comments/pilot-review.dto';
 import {
   PilotDraft,
+  pilotAsset,
   PilotReviewsRepository,
   ReviewWrite,
 } from './pilot-reviews.repository';
@@ -45,8 +46,13 @@ export function sameEdition(p:PilotDraft,c:PilotDraft['comments'][number],curren
   return c.reviewVersion===current && (!c.reviewLinkId || c.reviewLink?.studioVersion===binding(p));
 }
 
-function media(p: PilotDraft) {
-  const files = JSON.parse(p.image || '[]');
+function media(p: PilotDraft, profileId: string) {
+  let files: unknown;
+  try {
+    files = JSON.parse(p.image || '[]');
+  } catch {
+    throw new BadRequestException('Revise a mídia do rascunho.');
+  }
   if (!Array.isArray(files) || files.length < 1 || files.length > 20)
     throw new BadRequestException('Revise a mídia do rascunho.');
 
@@ -61,7 +67,7 @@ function media(p: PilotDraft) {
           : raw;
       if (
         typeof path !== 'string' ||
-        !/^\/uploads\/pilot\/[a-z0-9-]+\.(jpg|mp4)$/.test(path)
+        !pilotAsset(path, profileId)
       ) {
         throw new BadRequestException('Revise a mídia do rascunho.');
       }
@@ -74,7 +80,7 @@ function media(p: PilotDraft) {
   );
 }
 
-function preview(p: PilotDraft) {
+function preview(p: PilotDraft, profileId: string) {
   const current = version(p);
   const choice = p.comments.find(
     (c) => sameEdition(p,c,current) && c.kind !== 'COMMENT',
@@ -86,7 +92,7 @@ function preview(p: PilotDraft) {
     date: p.publishDate,
     canSimulate: p.publishDate.getTime() > Date.now() + 30000,
     channel: p.integration.profile,
-    media: media(p),
+    media: media(p, profileId),
     version: current,
     edition: edition(p),
     sequence: p.comments[0]?.reviewSequence ?? 0,
@@ -109,6 +115,7 @@ function prepare(
   p: PilotDraft | null,
   body: PilotReviewDto,
   userId: string,
+  profileId: string,
 ): ReviewWrite | null {
   if (!p) throw new NotFoundException('Rascunho indisponível.');
   const current = version(p);
@@ -117,7 +124,7 @@ function prepare(
     (c) => sameEdition(p,c,current) && c.kind !== 'COMMENT',
   );
   const text = body.comment?.trim() ?? '';
-  const files = media(p);
+  const files = media(p, profileId);
   if (body.version !== current)
     throw new ConflictException('A versão mudou. Confira a peça atualizada.');
   if (
@@ -195,7 +202,18 @@ export class PilotReviewsService {
     role: ProfileRole,
   ) {
     const posts = await this.repo.list(org, profile);
-    return { name, canConfirm: canConfirm(role), posts: posts.map(preview) };
+    const visible: ReturnType<typeof preview>[] = [];
+    let invalid: BadRequestException | undefined;
+    for (const post of posts) {
+      try {
+        visible.push(preview(post, profile));
+      } catch (error) {
+        if (!(error instanceof BadRequestException)) throw error;
+        invalid = error;
+      }
+    }
+    if (invalid && !visible.length) throw invalid;
+    return { name, canConfirm: canConfirm(role), posts: visible, unavailable: !!invalid };
   }
 
   async decide(
@@ -213,7 +231,7 @@ export class PilotReviewsService {
       throw new ForbiddenException();
     try {
       return await this.repo.record(org, profile, id, userId, (post) =>
-        prepare(post, body, userId),
+        prepare(post, body, userId, profile),
       );
     } catch (e: any) {
       if (['P2002', 'P2025', 'P2034'].includes(e?.code)) {

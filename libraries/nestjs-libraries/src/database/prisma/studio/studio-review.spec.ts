@@ -1,5 +1,5 @@
 import { ReviewLinksService } from '../review-links/review-links.service';
-import type { ReviewLinksRepository } from '../review-links/review-links.repository';
+import { ReviewLinksRepository } from '../review-links/review-links.repository';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { linkInput } from '../../../dtos/studio/studio.dto';
@@ -88,4 +88,40 @@ test('an unavailable attachment hides the whole preview, not other drafts', asyn
   assert.equal(blocked.cover, null);
   assert.deepEqual(blocked.media, []);
   assert.equal(allowed.available, true);
+});
+
+test('pilot and studio media scopes stay separate when a brand is added', async (t) => {
+  const env = {
+    MALI_PILOT_PROFILE: 'original',
+    MALI_PILOT_BATCH: 'hml-example',
+    FRONTEND_URL: 'https://preview.example',
+  };
+  for (const [key, value] of Object.entries(env)) {
+    const prior = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (prior === undefined) delete process.env[key];
+      else process.env[key] = prior;
+    });
+  }
+  const own = '/uploads/pilot/brand-second-812e56fe-0708-43ca-b230-e9747a91deda.jpg';
+  const other = '/uploads/pilot/brand-third-418bc961-c627-4bf9-b543-a614583072bb.jpg';
+  const original = '/uploads/pilot/01.jpg';
+  const shared = '/uploads/2026/01/01/photo.jpg';
+  const repo = new ReviewLinksRepository({
+    read: {
+      media: {
+        findMany: async ({ where }: { where: { OR: object[]; path: { in: string[] } } }) => {
+          assert.deepEqual(where.OR, [{ profileId: 'second' }]);
+          assert.ok(!where.path.in.includes(original));
+          assert.ok(!where.path.in.includes(other));
+          return [{ path: env.FRONTEND_URL + own }, { path: shared }];
+        },
+      },
+    },
+  } as never);
+  const scope = { organizationId: 'org', profileId: 'second' };
+  const result = await repo.mediaPaths(scope, [original, own, other, shared]);
+  assert.deepEqual([...result], [own, shared]);
+  await assert.rejects(repo.checkMedia(scope, [own, other]));
 });

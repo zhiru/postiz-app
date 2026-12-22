@@ -190,7 +190,7 @@ export function MaliNavigation({ collapsed }: { collapsed: boolean }) {
           collapsed={collapsed}
         />
       )}
-      {studio && current?.isDefault && approvalLink}
+      {studio && current && approvalLink}
       <MenuItem path="/perfis" label={t('mali_profiles', 'Profiles')} icon={<UsersRound {...icon} />} collapsed={collapsed} />
       <MenuItem path="/automacoes" label={t('automacoes', 'Automations')} icon={<Workflow {...icon} />} collapsed={collapsed} />
       <MenuItem path="/neuraltalk" label="NeuralTalk" icon={<MessagesSquare {...icon} />} collapsed={collapsed} />

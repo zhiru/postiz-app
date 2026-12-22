@@ -108,10 +108,12 @@ export function Pick({
               t('ms_search', 'Search') + ' · ' + label,
             );
             field.placeholder = t('ms_search_65074', 'Search…');
-            // Select2 clears the box on close but keeps the last search term.
-            // Sync the empty input so pasting on the next opening filters too.
-            if (!field.value)
+            // Select2 keeps the cancelled Escape key and the last search term.
+            // A paste or mobile input can arrive without its own keydown.
+            if (!field.value) {
+              field.dispatchEvent(new KeyboardEvent('keydown'));
               field.dispatchEvent(new Event('input', { bubbles: true }));
+            }
             requestAnimationFrame(() => field.focus());
           }
         });
