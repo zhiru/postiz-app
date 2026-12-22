@@ -374,6 +374,34 @@ describe('IntegrationRepository (B1 Etapa 2 - criptografia na escrita)', () => {
     });
   });
   describe('reusable account selection', () => {
+    it('keeps pending Instagram authorizations separate per profile for the same Meta user', async () => {
+      const connect = async (profileId: string, pending = true) => {
+        await repo.createOrUpdateIntegration(
+          undefined, false, 'org-1', 'Demo', undefined, 'social', '12345',
+          'instagram', 'token', 'refresh', 3600, '', pending, undefined,
+          undefined, undefined, profileId
+        );
+        const { where, create, update } =
+          prismaMock.model.integration.upsert.mock.calls.at(-1)![0];
+        expect(create.profileId).toBe(profileId);
+        expect(create.rootInternalId).toBe('12345');
+        expect(update).not.toHaveProperty('profileId');
+        expect(where.organizationId_internalId).toEqual({
+          organizationId: 'org-1',
+          internalId: create.internalId,
+        });
+        expect(update.internalId).toBe(create.internalId);
+        return create.internalId;
+      };
+
+      const first = await connect('profile-a');
+      const second = await connect('profile-b');
+      expect(second).not.toBe(first);
+      expect(second).not.toBe('12345');
+      expect(await connect('profile-b')).toBe(second);
+      expect(await connect('profile-b', false)).toBe('12345');
+    });
+
     it('scopes authorization reads exactly, without inheriting another profile', async () => {
       const findFirst = jest.fn().mockResolvedValue(null);
       (prismaMock.model.integration as any).findFirst = findFirst;
@@ -468,7 +496,7 @@ describe('IntegrationRepository channel groups', () => {
   const customer = createPrismaRepositoryMock('customer');
   const repository = new IntegrationRepository(
     integration as any, {} as any, {} as any, {} as any,
-    customer as any, {} as any, createMock<EncryptionService>()
+    customer as any, {} as any, createMock<EncryptionService>(), {} as any
   );
 
   it('uses a live group from the current organization when saving by name', async () => {

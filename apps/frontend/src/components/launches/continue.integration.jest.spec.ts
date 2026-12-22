@@ -8,6 +8,7 @@ Object.assign(global, {
   window: dom.window,
   document: dom.window.document,
   MutationObserver: dom.window.MutationObserver,
+  CustomEvent: dom.window.CustomEvent,
 });
 Object.defineProperty(global, 'navigator', {
   value: dom.window.navigator,
@@ -328,6 +329,73 @@ it('resumes an authorized selection without replaying OAuth, and presents partia
   await flush();
   expect(screen.getByRole('link', { name: 'Done' })).toBeTruthy();
 });
+it('never retries a missing profile authorization as a public single-account save', async () => {
+  mockFetch.mockResolvedValueOnce({
+    status: 201,
+    json: async () => ({
+      inBetweenSteps: true,
+      reusableAccountAuthorization: true,
+      id: 'pending',
+      pages: accounts,
+    }),
+  });
+  render(React.createElement(ContinueIntegration, {
+    provider: 'instagram',
+    searchParams: { state: 'test', code: 'test' },
+    logged: true,
+  }));
+  await flush();
+  fireEvent.click(screen.getByRole('button', { name: /Grupo Mali/ }));
+  mockFetch.mockResolvedValueOnce({ status: 404 });
+  fireEvent.click(screen.getByRole('button', { name: /Connect selected/ }));
+  await flush();
+  expect(mockFetch).toHaveBeenCalledTimes(2);
+  const [url, options] = mockFetch.mock.calls[1];
+  expect(url).toBe('/integrations/provider/pending/accounts');
+  expect(JSON.parse(options.body)).toEqual({
+    accounts: [{ id: 'ig-1', pageId: 'page-1' }],
+  });
+  expect(screen.getByText(/authorization is unavailable in this profile/i)).toBeTruthy();
+  expect(mockPush).not.toHaveBeenCalled();
+});
+
+it('explains an unavailable saved authorization without trying OAuth or saving', async () => {
+  mockFetch.mockResolvedValueOnce({ status: 404 });
+  render(React.createElement(ContinueIntegration, {
+    provider: 'instagram',
+    searchParams: { authorization: 'previous-profile' },
+    logged: true,
+  }));
+  await flush();
+  expect(mockFetch).toHaveBeenCalledTimes(1);
+  expect(screen.getByText(/authorization is unavailable in this profile/i)).toBeTruthy();
+});
+
+it('preserves the public fallback for a single-account invite', async () => {
+  mockFetch
+    .mockResolvedValueOnce({
+      status: 201,
+      json: async () => ({ inBetweenSteps: true, id: 'invite', pages: accounts }),
+    })
+    .mockResolvedValueOnce({ status: 404 })
+    .mockResolvedValueOnce({ status: 201 });
+  render(React.createElement(ContinueIntegration, {
+    provider: 'instagram',
+    searchParams: { state: 'invite-state', code: 'test' },
+    logged: true,
+  }));
+  await flush();
+  fireEvent.click(screen.getByRole('button', { name: /Grupo Mali/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await flush();
+  const [url, options] = mockFetch.mock.calls[2];
+  expect(url).toBe('/integrations/public/provider/invite/connect');
+  expect(JSON.parse(options.body)).toMatchObject({
+    state: 'invite-state', id: 'ig-1', pageId: 'page-1',
+  });
+  expect(mockPush).toHaveBeenCalledTimes(1);
+});
+
 it('keeps public visitors on the existing single-account flow', async () => {
   mockFetch.mockResolvedValueOnce({
     status: 200,
@@ -357,7 +425,7 @@ it('opens saved authorizations, connects several accounts and lets the user go b
   const { SWRConfig } = require('swr');
   const authorize = jest.fn();
   mockFetch.mockImplementation(async (url: string, options: any) => ({ok:true,status:200,json:async()=>url.endsWith('/authorizations') ? [{id:'saved-source',name:'Saved user'}] : options?.method === 'POST' ? {results:[{id:'ig-1',status:'connected'},{id:'ig-2',status:'failed'}]} : accounts}));
-  render(React.createElement(SWRConfig,{value:{provider:()=>new Map()}},React.createElement(ReusableAccountModal,{provider:'instagram',onAuthorize:authorize,onClose:jest.fn()})));
+  render(React.createElement(SWRConfig,{value:{provider:()=>new Map(),loadingTimeout:0,dedupingInterval:0}},React.createElement(ReusableAccountModal,{provider:'instagram',onAuthorize:authorize,onClose:jest.fn()})));
   await flush();fireEvent.click(screen.getByRole('button',{name:/Use authorization from/}));await flush();
   fireEvent.click(screen.getByRole('button',{name:/Grupo Mali/}));fireEvent.click(screen.getByRole('button',{name:/Revolução/}));
   fireEvent.click(screen.getByRole('button',{name:/Connect selected/}));await flush();

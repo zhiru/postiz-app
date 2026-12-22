@@ -8,6 +8,8 @@ Fork do [Postiz](https://github.com/gitroomhq/postiz-app) (AGPL-3.0).
 ## [Unreleased]
 
 - A seleção de contas do Instagram (Facebook Business) lista também as Páginas que a Meta devolve sem Instagram profissional vinculado, como não selecionáveis e com a orientação de como vincular. O motivo de item não selecionável voltou a aparecer na lista com busca, inclusive para Páginas do Facebook sem permissão concedida.
+- Super administradores podem convidar outro super administrador em Configurações > Equipe. A opção só aparece para quem já é super administrador e o servidor recusa o convite vindo de administrador ou usuário.
+- Corrigida a seleção do Instagram quando a mesma pessoa autoriza o Facebook Business em mais de um perfil da organização.
 
 - O login direto do Instagram usa as credenciais do produto Instagram Login. O login pelo Facebook Business exibe as permissões que a Meta deixou de conceder.
 
