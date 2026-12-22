@@ -1,10 +1,12 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { PanelsTopLeft, UsersRound, Workflow, MessagesSquare } from 'lucide-react';
+import { MenuItem } from '../new-layout/menu-item';
+import { Skeleton } from '@gitroom/react/ui/skeleton';
+import nav from './brand-switcher.module.css';
+import { PanelsTopLeft, UsersRound, Workflow, MessagesSquare, Layers3, RefreshCw, SquareCheckBig, ShieldCheck, ChevronsUpDown } from 'lucide-react';
 import { Pick } from './studio/pick';
-import { FormEvent, ReactNode, useEffect, useState } from 'react';
+import { FormEvent, ReactNode, useEffect, useRef, useState } from 'react';
 import useSWR from 'swr';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { useUser } from '@gitroom/frontend/components/layout/user.context';
@@ -46,78 +48,160 @@ function useProfiles() {
     async ([path]) => maliResponse<MaliProfile[]>(await fetch(path)), { shouldRetryOnError: false });
 }
 
-export function MaliNavigation({ collapsed }: { collapsed: boolean }) {
-  const pathname=usePathname();
-  const area=pathname?.split('/')[1]||'';
+function useActiveProfile() {
+  const { data, error, mutate, isValidating } = useProfiles();
+  const current =
+    data?.find((profile) => profile.id === selectedProfile()) ||
+    data?.find((profile) => profile.isDefault) ||
+    data?.[0];
+  return { data, current, error, mutate, isValidating };
+}
+
+export function MaliBrandSwitcher({
+  collapsed,
+  onExpand,
+  children,
+}: {
+  collapsed: boolean;
+  onExpand: () => void;
+  children: ReactNode;
+}) {
   const t = useT();
-  const { maliCompatibility } = useVariables();
-  const { data } = useProfiles();
-  const current = data?.find((profile) => profile.id === selectedProfile()) || data?.find((profile) => profile.isDefault) || data?.[0];
-  if (!maliCompatibility) return null;
-  const studio = process.env.NEXT_PUBLIC_MALI_STUDIO === 'true';
-  const approvalLink = (
-    <Link href="/piloto" aria-current={area==='piloto'?'page':undefined} aria-label={t('mp_reviews', 'Approvals')}
-      className="flex min-h-11 items-center gap-2 rounded-pqSm px-2 py-2 text-[13px] font-medium text-pqText hover:bg-pqPop">
-      <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M20 11v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h10 M8 11l4 4 9-11"/>
-      </svg>
-      {!collapsed && t('mp_reviews', 'Approvals')}
-    </Link>
-  );
-  if (process.env.NEXT_PUBLIC_MALI_PILOT === 'true') return approvalLink;
-  const icons = {P: UsersRound, A: Workflow, N: MessagesSquare};
-  const links = [['/perfis', t('mali_profiles', 'Profiles'), 'P'],
-    ['/automacoes', t('automacoes', 'Automations'), 'A'], ['/neuraltalk', 'NeuralTalk', 'N']] as const;
+  const { current, data, error, mutate, isValidating } = useActiveProfile();
+  const field = useRef<HTMLDivElement>(null);
+  const focusOnExpand = useRef(false);
+  useEffect(() => {
+    if (collapsed || !current || !focusOnExpand.current) return;
+    focusOnExpand.current = false;
+    const selector = field.current?.querySelector<HTMLElement>('[role="combobox"]')
+      ?? field.current?.querySelector('select');
+    selector?.focus();
+  }, [collapsed, current]);
+  const label = t('mali_active_profile', 'Active brand');
+  const initials = current?.name.trim().split(/\s+/u).slice(0, 2)
+    .map(word => Array.from(word)[0]).join('').toLocaleUpperCase();
+
   return (
-    <div className="flex shrink-0 flex-col gap-1 pt-2">
-      {studio && !collapsed && (
-        <div className="px-2 text-[12px] font-medium text-pqText">
+    <div className={nav.switcher} data-keepdrawer="1" data-mali-switch="">
+      <div className={nav.heading}>
+        <span data-sbl="1" className="truncate">{label}</span>
+        {children}
+      </div>
+      {!current && error && (
+        <div role="alert" className="text-[12px] text-pqMuted">
+          <p data-sbl="1" className="px-2">
+            {t('mali_profiles_error', 'Could not load profiles.')}
+          </p>
+          <button
+            type="button"
+            className="flex min-h-11 w-full items-center justify-center gap-2 rounded-pqSm text-pqText hover:bg-pqHover"
+            aria-label={t('try_again', 'Try again')}
+            disabled={isValidating}
+            onClick={() => {
+              focusOnExpand.current = true;
+              if (collapsed) onExpand();
+              void mutate();
+            }}
+          >
+            <RefreshCw size={16} aria-hidden="true" />
+            <span data-sbl="1">{t('try_again', 'Try again')}</span>
+          </button>
+        </div>
+      )}
+      {!data && !error && <Skeleton className="h-[46px] w-full rounded-pqSm" />}
+      {!error && data?.length === 0 && (
+        <p data-sbl="1" className="px-2 text-[12px] text-pqMuted">
+          {t('mali_create_profile_first', 'Create a profile to continue.')}
+        </p>
+      )}
+      {current && data && (
+        <>
+          {collapsed && (
+            <button
+              type="button"
+              className={nav.compact}
+              aria-label={label + ' · ' + current.name}
+              title={current.name}
+              onClick={() => {
+                focusOnExpand.current = true;
+                onExpand();
+              }}
+            >
+              {initials || <Layers3 size={18} aria-hidden="true" />}
+            </button>
+          )}
+          <div ref={field} className={nav.profile} data-sbl="1">
+            <span className={nav.monogram} aria-hidden="true">{initials}</span>
+            <Pick
+              compact
+              label={label}
+              options={data.map(({ id, name }) => ({ id, name }))}
+              value={current.id}
+              onChange={(id) => {
+                if (id === current.id || !data.some(p => p.id === id)) return;
+                setProfile(id);
+                const section = location.pathname.split('/')[1];
+                // Never carry a post or a channel ID into another brand.
+                location.assign(
+                  section === 'marca' ? location.pathname :
+                  ['automacoes', 'neuraltalk'].includes(section) ? '/' + section : '/perfis'
+                );
+              }}
+            />
+            <ChevronsUpDown className={nav.chevron} size={15} aria-hidden="true" />
+          </div>
+        </>
+      )}
+      {process.env.NEXT_PUBLIC_MALI_STUDIO === 'true' && (
+        <div data-sbh="1" className={nav.notice}>
+          <ShieldCheck size={14} aria-hidden="true" className="shrink-0" />
           {t('mp_sandbox', 'Test only. Nothing will be published.')}
         </div>
       )}
+    </div>
+  );
+}
+
+export function MaliNavigation({ collapsed }: { collapsed: boolean }) {
+  const t = useT();
+  const { maliCompatibility } = useVariables();
+  const { current } = useActiveProfile();
+  if (!maliCompatibility) return null;
+  const studio = process.env.NEXT_PUBLIC_MALI_STUDIO === 'true';
+  const icon = { size: 18, strokeWidth: 1.7, 'aria-hidden': true };
+  const approvalLink = (
+    <MenuItem
+      path="/piloto"
+      label={t('mp_reviews', 'Approvals')}
+      icon={<SquareCheckBig {...icon} />}
+      collapsed={collapsed}
+    />
+  );
+  if (process.env.NEXT_PUBLIC_MALI_PILOT === 'true') return approvalLink;
+  return (
+    <div className="flex shrink-0 flex-col gap-[1px]">
       {studio && (
-        <Link href="/marca/revisao" prefetch={false} aria-current={area==='marca'?'page':undefined} aria-label={t('ms_brand_management', 'Brand management')}
-          className={'flex min-h-11 items-center gap-2 rounded-pqSm px-2 py-2 text-[13px] font-semibold text-pqText '+(area==='marca'?'bg-pqBrandSoft':'hover:bg-pqPop')}>
-          <PanelsTopLeft size={19} aria-hidden="true" className="shrink-0" />
-          {!collapsed && t('ms_brand_management', 'Brand management')}
-        </Link>
+        <MenuItem
+          path="/marca/revisao"
+          activePath="/marca"
+          prefetch={false}
+          label={t('ms_brand_management', 'Brand management')}
+          icon={<PanelsTopLeft {...icon} />}
+          collapsed={collapsed}
+        />
       )}
       {studio && current?.isDefault && approvalLink}
-      {studio && (
-        <a href="/comparativo/" aria-label={t('ms_initial_comparison', 'Initial comparison')}
-          className="flex min-h-11 items-center gap-2 rounded-pqSm px-2 py-2 text-[13px] font-medium text-pqText hover:bg-pqPop">
-          <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="3" y="4" width="18" height="16" rx="3" />
-            <path d="M12 4v16M6 9h3m6 0h3M6 13h2m7 0h3" />
-          </svg>
-          {!collapsed && t('ms_initial_comparison', 'Initial comparison')}
-        </a>
-      )}
-      {!collapsed && current && (
-        <Pick compact label={t('mali_active_profile', 'Active profile')}
-          options={(data||[]).map(({id,name})=>({id,name}))} value={current.id}
-          onChange={id=>{
-            setProfile(id);
-            const section = location.pathname.split('/')[1];
-            location.assign(section==='marca'?location.pathname:['automacoes', 'neuraltalk'].includes(section) ? '/' + section : '/perfis');
-          }}/>
-      )}
-      {links.map(([href, label, short]) => {const Icon=icons[short];return (
-        <Link key={href} href={href} aria-current={area===href.slice(1)?'page':undefined} title={label} aria-label={label}
-          className="flex min-h-11 items-center gap-2 rounded-pqSm px-2 py-2 text-[13px] text-pqText hover:bg-pqPop">
-          <Icon size={19} aria-hidden="true" className="shrink-0"/>{!collapsed && label}
-        </Link>
-      );})}
+      <MenuItem path="/perfis" label={t('mali_profiles', 'Profiles')} icon={<UsersRound {...icon} />} collapsed={collapsed} />
+      <MenuItem path="/automacoes" label={t('automacoes', 'Automations')} icon={<Workflow {...icon} />} collapsed={collapsed} />
+      <MenuItem path="/neuraltalk" label="NeuralTalk" icon={<MessagesSquare {...icon} />} collapsed={collapsed} />
     </div>
   );
 }
 
 export function MaliProfileGate({ children }: { children: ReactNode }) {
   const t = useT();
-  const { data, error } = useProfiles();
+  const { data, current, error } = useActiveProfile();
   const [ready, setReady] = useState('');
-  const current = data?.find((profile) => profile.id === selectedProfile()) ||
-    data?.find((profile) => profile.isDefault) || data?.[0];
   useEffect(() => {
     if (!current) return;
     setProfile(current.id);

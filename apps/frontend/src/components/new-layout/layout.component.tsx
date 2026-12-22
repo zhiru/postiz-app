@@ -200,15 +200,11 @@ const AppChrome = ({ children }: { children: ReactNode }) => {
   const { mobile, tablet } = useViewport();
   // Same cookie idiom as the calendar's own collapsible column.
   const [railCookie, setRailCookie] = useCookie('railCollapsed', '0');
-  const collapsed = railCookie === '1';
+  // The tablet starts with icons, but the pin and brand button can expand it.
+  // Resizing must not write a temporary tablet choice to the desktop cookie.
+  const [tabletExpanded, setTabletExpanded] = useState(false);
+  const collapsed = tablet ? !tabletExpanded : railCookie === '1';
   const [drawer, setDrawer] = useState(false);
-  /**
-   * True while the rail is collapsed because the window is narrow rather than
-   * because anybody asked. Without it, dragging a window below 1180 and back
-   * would silently discard the user's own choice — the design tracks the same
-   * thing (`_autoRail`).
-   */
-  const autoCollapsed = useRef(false);
   // The drawer measures this row to find its own top edge.
   const rowRef = useRef<HTMLDivElement>(null);
 
@@ -225,21 +221,6 @@ const AppChrome = ({ children }: { children: ReactNode }) => {
       user ? { id: user.id, email: user.email, orgId: user.orgId } : null
     );
   }, [user]);
-
-  // Below 1180 there is not room for a 236px rail beside a page; collapse it,
-  // and put it back only if this is the one that collapsed it.
-  useEffect(() => {
-    if (mobile) return;
-    if (tablet && !collapsed) {
-      autoCollapsed.current = true;
-      setRailCookie('1', { days: 365 });
-      return;
-    }
-    if (!tablet && autoCollapsed.current) {
-      autoCollapsed.current = false;
-      setRailCookie('0', { days: 365 });
-    }
-  }, [mobile, tablet, collapsed, setRailCookie]);
 
   const closeDrawer = useCallback(() => setDrawer(false), []);
 
@@ -341,9 +322,10 @@ const AppChrome = ({ children }: { children: ReactNode }) => {
           // `react-use-cookie` defaults to a 7-day expiry, so without this the
           // rail quietly springs back open a week later — the same trap
           // `mode.component.tsx` records against the theme cookie.
-          onToggleCollapse={() =>
-            setRailCookie(collapsed ? '0' : '1', { days: 365 })
-          }
+          onToggleCollapse={() => {
+            if (tablet) setTabletExpanded((open) => !open);
+            else setRailCookie(collapsed ? '0' : '1', { days: 365 });
+          }}
           mobile={mobile}
           drawerOpen={drawer}
           onCloseDrawer={closeDrawer}

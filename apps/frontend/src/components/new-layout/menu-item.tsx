@@ -9,6 +9,11 @@ export const MenuItem: FC<{
   label: string;
   icon: ReactNode;
   path: string;
+  /** A deep link may represent its whole section. */
+  activePath?: string;
+  prefetch?: boolean;
+  /** Files served by the gateway do not have a Next.js route. */
+  documentLink?: boolean;
   collapsed?: boolean;
   onClick?: () => void;
   /**
@@ -20,7 +25,7 @@ export const MenuItem: FC<{
   hrefResolver?: () => string;
   /** Product-tour spotlight target (`data-tour`). */
   tourKey?: string;
-}> = ({ label, icon, path, collapsed, onClick, hrefResolver, tourKey }) => {
+}> = ({ label, icon, path, collapsed, onClick, hrefResolver, tourKey, activePath, prefetch = true, documentLink }) => {
   const router = useRouter();
   // Soft Settings/Connections overlays must not steal the rail highlight from
   // the page still mounted under the scrim.
@@ -28,6 +33,9 @@ export const MenuItem: FC<{
   // Calendar/Posts share `/launches`; Settings More rows share `/settings?tab=`.
   // Pathname-only matching lights every More row whenever Settings is open.
   const isActive = useMemo(() => {
+    if (activePath) {
+      return currentPath === activePath || currentPath?.startsWith(activePath + '/');
+    }
     const [base, query = ''] = path.split('?');
     if (!currentPath || currentPath.indexOf(base) !== 0) return false;
     if (base === '/launches') {
@@ -45,7 +53,7 @@ export const MenuItem: FC<{
       return true;
     }
     return currentPath.indexOf(base) === 0;
-  }, [currentPath, path, searchParams]);
+  }, [activePath, currentPath, path, searchParams]);
 
   // The rail is a neutral surface now, so states are brand tints rather than
   // tints of white. Hover is an inset ring laid over the row instead of a
@@ -95,7 +103,19 @@ export const MenuItem: FC<{
   // No tooltip in the collapsed rail: hovering it widens the rail and shows the
   // real label, so a tooltip would put the same word on screen twice. `title`
   // still carries the name for anything that cannot hover.
-  const tip = {};
+  const rowProps = {
+    'aria-current': isActive ? 'page' as const : undefined,
+    'aria-label': label,
+    'data-sb-item': '1',
+  };
+
+  if (documentLink) {
+    return (
+      <a href={path} title={label} className={className} {...rowProps}>
+        {inner}
+      </a>
+    );
+  }
 
   if (onClick) {
     return (
@@ -105,7 +125,7 @@ export const MenuItem: FC<{
         title={label}
         className={className}
         {...(tourKey ? { 'data-tour': tourKey } : {})}
-        {...tip}
+        {...rowProps}
       >
         {inner}
       </button>
@@ -114,14 +134,14 @@ export const MenuItem: FC<{
 
   return (
     <Link
-      prefetch={true}
+      prefetch={prefetch}
       href={path}
       title={label}
       {...(hrefResolver ? { onClick: onNavigate } : {})}
       {...(path.indexOf('http') === 0 && { target: '_blank' })}
       className={className}
       {...(tourKey ? { 'data-tour': tourKey } : {})}
-      {...tip}
+      {...rowProps}
     >
       {inner}
     </Link>

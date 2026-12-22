@@ -1,0 +1,120 @@
+.switcher {
+  flex: none;
+  min-width: 0;
+  border-bottom: 1px solid var(--railLine);
+  padding-bottom: 10px;
+}
+.heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline-start: 8px;
+  min-height: 30px;
+  margin-bottom: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  color: var(--muted);
+}
+.switcher .heading button[data-sb-pin] {
+  flex: 0 0 32px;
+  width: 32px;
+  height: 30px;
+  justify-content: center;
+  padding: 0;
+}
+.profile {
+  position: relative;
+  min-width: 0;
+}
+.switcher .profile :global(.select2-container .select2-selection--single),
+.switcher .profile select {
+  width: 100%;
+  min-height: 46px;
+  padding: 6px 0;
+  padding-inline: 46px 30px;
+  background: var(--pop);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: start;
+  appearance: none;
+}
+.switcher .profile :global(.select2-selection__arrow) {
+  display: none;
+}
+.switcher .profile :global(.select2-selection__rendered) {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.switcher .profile :global(.select2-selection--single:hover) {
+  border-color: var(--brand);
+}
+.monogram, .compact {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--brandSoft);
+  color: color-mix(in srgb, var(--brand) 55%, var(--text));
+  font-size: 12px;
+  font-weight: 700;
+  overflow: hidden;
+  border-radius: var(--r-sm);
+}
+.monogram, .chevron {
+  pointer-events: none;
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 1;
+}
+.monogram {
+  inset-inline-start: 8px;
+  width: 30px;
+  height: 30px;
+}
+.chevron {
+  inset-inline-end: 10px;
+  color: var(--muted);
+}
+.compact {
+  margin-inline: auto;
+  width: 36px;
+  height: 36px;
+}
+.notice {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 9px 3px 0;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--muted);
+}
+:global([data-sb-compact="1"]) .heading {
+  padding: 0;
+  justify-content: center;
+}
+@media (pointer: coarse) {
+  .switcher .heading button[data-sb-pin] {
+    flex-basis: 44px;
+    height: 44px;
+  }
+  :global([data-sb][data-sb-compact="1"]) .switcher button.compact {
+    width: 100%;
+    height: 44px;
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  :global([data-sb][data-hov="1"]:hover) .compact,
+  :global([data-sb][data-hov="1"]:has(.select2-container--open)) .compact {
+    display: none;
+  }
+  :global([data-sb][data-hov="1"]:hover) .heading,
+  :global([data-sb][data-hov="1"]:has(.select2-container--open)) .heading {
+    justify-content: space-between;
+    padding-inline-start: 8px;
+  }
+}

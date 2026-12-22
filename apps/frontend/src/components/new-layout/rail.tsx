@@ -21,7 +21,8 @@ import {
   useMenuFilter,
   useMenuItem,
 } from '@gitroom/frontend/components/layout/top.menu';
-import { MaliNavigation } from '@gitroom/frontend/components/mali/mali-profiles';
+import { Columns2 } from 'lucide-react';
+import { MaliBrandSwitcher, MaliNavigation } from '@gitroom/frontend/components/mali/mali-profiles';
 import { OrganizationSelector } from '@gitroom/frontend/components/layout/organization.selector';
 import { GettingStarted } from '@gitroom/frontend/components/onboarding/getting.started';
 import { tierLabel } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/pricing';
@@ -55,7 +56,9 @@ export const Rail: FC<RailProps> = ({
 }) => {
   const t = useT();
   const user = useUser();
-  const { billingEnabled } = useVariables();
+  const { billingEnabled, maliCompatibility } = useVariables();
+  const withBrand = maliCompatibility && process.env.NEXT_PUBLIC_MALI_PILOT !== 'true';
+  const withComparison = withBrand && process.env.NEXT_PUBLIC_MALI_STUDIO === 'true';
   const pathname = usePathname();
   const { mainMenu, moreMenu, secondMenu } = useMenuItem();
   const filter = useMenuFilter();
@@ -110,11 +113,13 @@ export const Rail: FC<RailProps> = ({
     if (!mobile || !drawerOpen) return;
     returnFocus.current = document.activeElement as HTMLElement | null;
     navRef.current
-      ?.querySelector<HTMLElement>('a[href], button:not([disabled])')
+      ?.querySelector<HTMLElement>('[role=combobox], a[href], button:not([disabled])')
       ?.focus();
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCloseDrawer();
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if ((e.target as HTMLElement | null)?.closest?.('.select2-search')) return;
+      onCloseDrawer();
     };
     document.addEventListener('keydown', onKey);
     return () => {
@@ -126,7 +131,7 @@ export const Rail: FC<RailProps> = ({
   const groups = [
     { key: 'main', label: '', items: mainMenu.filter(filter) },
     { key: 'more', label: t('more', 'More'), items: moreMenu.filter(filter) },
-  ].filter((g) => g.items.length);
+  ].filter((g) => g.items.length || (g.key === 'more' && withComparison));
 
   const settings = secondMenu.find((f) => f.path === '/settings');
   const showSettings = !!settings && filter(settings);
@@ -164,10 +169,54 @@ export const Rail: FC<RailProps> = ({
     (e: MouseEvent<HTMLElement>) => {
       if (!mobile) return;
       const target = e.target as HTMLElement | null;
-      if (target?.closest?.('[data-keepdrawer="1"]')) return;
+      if (!target?.closest?.('a, button') || target.closest('[data-keepdrawer="1"]')) return;
       setTimeout(onCloseDrawer, 40);
     },
     [mobile, onCloseDrawer]
+  );
+
+  const pinLabel = rc
+    ? t('pin_sidebar', 'Pin sidebar')
+    : t('unpin_sidebar', 'Unpin sidebar');
+  const pin = !mobile && (
+    <button
+      type="button"
+      data-keepdrawer="1"
+      data-sb-pin="1"
+      onClick={() => {
+        if (!rc) setHovSuppressed(true);
+        onToggleCollapse();
+      }}
+      title={pinLabel}
+      aria-label={pinLabel}
+      className={clsx(
+        'flex h-[34px] w-full shrink-0 items-center gap-[11px] rounded-pqSm px-[8px] text-[13.5px] font-[500] text-pqMuted transition-colors hover:bg-pqHover hover:text-pqText',
+        rc || withBrand ? 'justify-center' : 'justify-start'
+      )}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        width="18"
+        height="18"
+        fill="none"
+        className="shrink-0"
+        aria-hidden="true"
+      >
+        <rect
+          x="3"
+          y="4"
+          width="18"
+          height="16"
+          rx="2.2"
+          stroke="currentColor"
+          strokeWidth="1.6"
+        />
+        <path d="M9.5 4v16" stroke="currentColor" strokeWidth="1.6" />
+      </svg>
+      {!withBrand && (
+        <span data-sbl="1" className="truncate">{pinLabel}</span>
+      )}
+    </button>
   );
 
   return (
@@ -193,6 +242,9 @@ export const Rail: FC<RailProps> = ({
         onClick={onRailClick}
         onMouseLeave={() => setHovSuppressed(false)}
         data-sb="1"
+        data-sb-compact={rc ? '1' : '0'}
+        data-sb-touch={mobile ? '1' : '0'}
+        inert={mobile && !drawerOpen ? true : undefined}
         data-hov={!mobile && rc && !hovSuppressed ? '1' : '0'}
         aria-label={t('main_navigation', 'Main navigation')}
         {...(mobile && drawerOpen && { role: 'dialog', 'aria-modal': true })}
@@ -215,56 +267,18 @@ export const Rail: FC<RailProps> = ({
               )
         )}
       >
-        {!mobile && (
-          <>
-            <button
-              type="button"
-              data-keepdrawer="1"
-              data-sb-pin="1"
-              onClick={() => {
-                if (!rc) setHovSuppressed(true);
-                onToggleCollapse();
-              }}
-              aria-label={
-                rc
-                  ? t('pin_sidebar', 'Pin sidebar')
-                  : t('unpin_sidebar', 'Unpin sidebar')
-              }
-              className={clsx(
-                'flex h-[34px] w-full shrink-0 items-center gap-[11px] rounded-pqSm px-[8px] text-[13.5px] font-[500] text-pqMuted transition-colors hover:bg-pqHover hover:text-pqText',
-                rc ? 'justify-center' : 'justify-start'
-              )}
-            >
-              <svg
-                viewBox="0 0 24 24"
-                width="18"
-                height="18"
-                fill="none"
-                className="shrink-0"
-                aria-hidden="true"
-              >
-                <rect
-                  x="3"
-                  y="4"
-                  width="18"
-                  height="16"
-                  rx="2.2"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                />
-                <path d="M9.5 4v16" stroke="currentColor" strokeWidth="1.6" />
-              </svg>
-              <span data-sbl="1" className="truncate">
-                {rc
-                  ? t('pin_sidebar', 'Pin sidebar')
-                  : t('unpin_sidebar', 'Unpin sidebar')}
-              </span>
-            </button>
-            <div className="mt-[8px] h-[1px] shrink-0 bg-pqRailLine" />
-          </>
+        {withBrand ? (
+          <MaliBrandSwitcher collapsed={rc} onExpand={onToggleCollapse}>
+            {pin}
+          </MaliBrandSwitcher>
+        ) : (
+          !mobile && (
+            <>
+              {pin}
+              <div className="mt-[8px] h-[1px] shrink-0 bg-pqRailLine" />
+            </>
+          )
         )}
-
-        <MaliNavigation collapsed={rc} />
 
         {/* The design's most prominent rail item, and the entry point to
             everything in Connections — MCP, the agents, the API, the chat
@@ -273,6 +287,7 @@ export const Rail: FC<RailProps> = ({
         <Link
           href="/connections"
           data-sb-connect="1"
+          aria-label={t('connections', 'Connections')}
           data-tour="connect-pq"
           title={t('connections', 'Connections')}
           className={clsx(
@@ -305,11 +320,16 @@ export const Rail: FC<RailProps> = ({
             Expanded, a short window leaves the nav clipped above the pinned
             footer, and without a bar nothing says it scrolls. */}
         <div
+          data-sb-links="1"
           {...(rc ? { 'data-sb-scroll': '1' } : {})}
           className="mt-[10px] flex min-h-0 flex-1 flex-col gap-[10px] overflow-y-auto overflow-x-hidden overscroll-contain"
         >
+          <MaliNavigation collapsed={rc} />
           {groups.map((group) => (
-            <div key={group.key} className="flex flex-col gap-[1px]">
+            <div key={group.key} className={clsx(
+              'flex shrink-0 flex-col gap-[1px]',
+              withBrand && group.key === 'main' && 'border-t border-pqLine pt-[9px]'
+            )}>
               {!!group.label && (
                 <div
                   data-sbh="1"
@@ -348,6 +368,15 @@ export const Rail: FC<RailProps> = ({
                     </svg>
                   </button>
                 </div>
+              )}
+              {withComparison && group.key === 'more' && (rc || !shut[group.key]) && (
+                <MenuItem
+                  path="/comparativo/"
+                  label={t('ms_initial_comparison', 'Initial comparison')}
+                  icon={<Columns2 size={18} strokeWidth={1.7} aria-hidden="true" />}
+                  collapsed={rc}
+                  documentLink
+                />
               )}
               {(!group.label || rc || !shut[group.key]) &&
                 group.items.map((item) => (

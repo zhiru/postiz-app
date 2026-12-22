@@ -1710,8 +1710,8 @@ html[dir='rtl'] .lbox {
    ---------------------------------------------------------------------------
    Collapsed resting: labels hidden; pin icon stays visible (no opacity hide —
    the design never puts data-sb-toggle on the pin row). */
-[data-sb][data-hov='1'] [data-sbl='1'],
-[data-sb][data-hov='1'] [data-sbh='1'] {
+[data-sb][data-sb-compact='1'] [data-sbl='1'],
+[data-sb][data-sb-compact='1'] [data-sbh='1'] {
   display: none;
 }
 
@@ -1733,33 +1733,51 @@ html[dir='rtl'] .lbox {
   /* Widen + shadow only — stacking is owned by DesktopSlot (z-45) so this
      panel sits above the page column. Setting z-index only on the nav left
      page toolbars free to paint through the expanded rail. */
-  [data-sb][data-hov='1']:hover {
+  [data-sb][data-hov='1']:is(:hover, :has([data-mali-switch] .select2-container--open)) {
     width: 236px !important;
     box-shadow: var(--e3);
   }
 
-  [data-sb][data-hov='1']:hover [data-sbl='1'] {
+  [data-sb][data-hov='1']:is(:hover, :has([data-mali-switch] .select2-container--open)) [data-sbl='1'] {
     display: block !important;
   }
 
   /* Rows that are flex containers rather than plain text, so `block` would
      collapse their layout. The design splits them the same way. */
-  [data-sb][data-hov='1']:hover [data-sbh='1'] {
+  [data-sb][data-hov='1']:is(:hover, :has([data-mali-switch] .select2-container--open)) [data-sbh='1'] {
     display: flex !important;
   }
 
   /* The rows centre their icon while collapsed; once the labels are back they
      have to read as a list again. */
-  [data-sb][data-hov='1']:hover button,
-  [data-sb][data-hov='1']:hover a {
+  [data-sb][data-hov='1']:is(:hover, :has([data-mali-switch] .select2-container--open)) button,
+  [data-sb][data-hov='1']:is(:hover, :has([data-mali-switch] .select2-container--open)) a {
     width: 100%;
     margin-inline: 0;
     padding-inline: 9px;
     justify-content: flex-start;
   }
 
-  [data-sb][data-hov='1']:hover button[data-sb-pin='1'] {
+  [data-sb][data-hov='1']:is(:hover, :has([data-mali-switch] .select2-container--open)) button[data-sb-pin='1'] {
     padding-inline: 8px;
+  }
+}
+
+/* Leave touch targets in the drawer large enough for a thumb. */
+[data-sb-touch='1'] :is([data-sb-item], [data-sb-connect], [data-sbh] button, [data-sbh]:has(button)) {
+  min-height: 44px;
+}
+
+/* On short landscape screens, let the whole rail scroll instead of shrinking
+   the links to zero between two pinned blocks. */
+@media (max-height: 520px) {
+  [data-sb]:has([data-mali-switch]) {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  [data-sb]:has([data-mali-switch]) [data-sb-links] {
+    flex: 0 0 auto;
+    overflow: visible;
   }
 }
 
