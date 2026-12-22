@@ -253,3 +253,181 @@ test('Google identity without Business Profile permissions cannot be reported as
     ['mybusinessaccountmanagement.googleapis.com', 'GET'],
   ]);
 });
+
+test('TikTok only reads the enrolled profile and its counters', async (t) => {
+  const tt = {
+    ...account,
+    provider: 'tiktok',
+    subject: 'fixture-id',
+    username: 'example',
+    expiresAt: Date.now() + 60000,
+  };
+  const user = {
+    open_id: tt.subject,
+    username: 'Example',
+    follower_count: 0,
+    video_count: 8,
+    bio_description: 'private',
+  };
+  const stub = t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    assert.equal(
+      url,
+      'https://open.tiktokapis.com/v2/user/info/?fields=open_id,username,video_count,follower_count',
+    );
+    assert.equal(opts.headers.Authorization, 'Bearer fixture');
+    assert.equal(opts.method, 'GET');
+    assert.equal(opts.redirect, 'error');
+    return Response.json({ data: { user }, error: { code: 'ok' } });
+  });
+  const out = await reader([tt])(path);
+  assert.equal(stub.mock.callCount(), 1);
+  assert.deepEqual(out, {
+    state: 'ok',
+    publications: 8,
+    audience: 0,
+    checkedAt: out.checkedAt,
+  });
+  for (const expiresAt of [0, undefined, 'tomorrow']) {
+    const expired = reader([{ ...tt, expiresAt }]);
+    assert.equal((await expired(path)).state, 'reconnect');
+  }
+  assert.equal(stub.mock.callCount(), 1);
+});
+
+test('a wrong TikTok user, partial scopes or failure must never look connected', async () => {
+  const tt = { ...account, provider: 'tiktok', expiresAt: Date.now() + 60000 };
+  const user = {
+    open_id: tt.subject,
+    username: tt.username,
+    video_count: 1,
+    follower_count: 2,
+  };
+  for (const [change, code, expected] of [
+    [{ open_id: 'other' }, 'ok', 'mismatch'],
+    [{ username: 'other' }, 'ok', 'mismatch'],
+    [{ video_count: undefined }, 'ok', 'forbidden'],
+    [{ follower_count: -1 }, 'ok', 'forbidden'],
+    [{}, 'access_token_invalid', 'reconnect'],
+    [{}, 'scope_not_authorized', 'forbidden'],
+    [{}, 'unexpected', 'unavailable'],
+  ]) {
+    const r = reader([tt], async () => ({
+      data: { user: { ...user, ...change } },
+      error: { code, message: 'private' },
+    }));
+    const out = await r(path);
+    assert.deepEqual(out, { state: expected, checkedAt: out.checkedAt });
+  }
+});
+
+test('Google must verify both the signed-in user and the pinned business location', async () => {
+  const g = {
+    ...account,
+    provider: 'googleSetup',
+    location: '1234500',
+    refresh: 'sample',
+    clientId: 'app',
+    clientSecret: 'sample',
+  };
+  for (const [id, name, expected] of [
+    [account.subject, 'locations/1234500', 'ok'],
+    [account.subject, 'locations/9999999', 'mismatch'],
+    ['wrong', 'locations/1234500', 'mismatch'],
+  ]) {
+    const calls = [];
+    const read = reader([g], async (url, h, b) => {
+      calls.push(url);
+      if (b) return { access_token: 'issued', token_type: 'Bearer' };
+      assert.equal(h.Authorization, 'Bearer issued');
+      if (calls.length === 2) return { id };
+      return { name, title: 'private' };
+    });
+    const out = await read(path);
+    assert.deepEqual(out, { state: expected, checkedAt: out.checkedAt });
+    assert.equal(calls.length, id === account.subject ? 3 : 2);
+    if (calls.length === 3)
+      assert.equal(
+        calls[2],
+        'https://mybusinessbusinessinformation.googleapis.com/v1/locations/1234500?readMask=name',
+      );
+  }
+  let calls = 0;
+  const reading = reader([{ ...g, location: '../other' }], async () => {
+    calls++;
+  });
+  assert.equal((await reading(path)).state, 'unavailable');
+  assert.equal(calls, 0);
+});
+
+test('TikTok cache cannot extend the authorization window', async () => {
+  let now = 100,
+    calls = 0;
+  const tt = { ...account, provider: 'tiktok', expiresAt: 250 };
+  const read = reader(
+    [tt],
+    async () => {
+      calls++;
+      return {
+        data: {
+          user: {
+            open_id: tt.subject,
+            username: tt.username,
+            video_count: 0,
+            follower_count: 0,
+          },
+        },
+        error: { code: 'ok' },
+      };
+    },
+    () => now,
+  );
+  assert.equal((await read(path)).state, 'ok');
+  now = 250;
+  assert.equal((await read(path)).state, 'reconnect');
+  assert.equal(calls, 1);
+});
+
+test('TikTok checks expiry again if authorization runs out during the request', async () => {
+  let now = 100;
+  const tt = { ...account, provider: 'tiktok', expiresAt: 150 };
+  const read = reader(
+    [tt],
+    async () => {
+      now = 151;
+      return {
+        data: {
+          user: {
+            open_id: tt.subject,
+            username: tt.username,
+            video_count: 5,
+            follower_count: 2,
+          },
+        },
+        error: { code: 'ok' },
+      };
+    },
+    () => now,
+  );
+  const out = await read(path);
+  assert.deepEqual(out, { state: 'reconnect', checkedAt: out.checkedAt });
+});
+
+test('TikTok 401 distinguishes missing scopes from expired credentials without leaking details', async (t) => {
+  const tt = { ...account, provider: 'tiktok', expiresAt: Date.now() + 60000 };
+  let code;
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json(
+      { error: { code, message: 'private', log_id: 'private' } },
+      { status: 401 },
+    ),
+  );
+  for (const [errorCode, state] of [
+    ['scope_not_authorized', 'forbidden'],
+    ['access_token_invalid', 'reconnect'],
+    ['unrecognized', 'reconnect'],
+  ]) {
+    code = errorCode;
+    const out = await reader([tt])(path);
+    assert.deepEqual(out, { state, checkedAt: out.checkedAt });
+  }
+});

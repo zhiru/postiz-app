@@ -24,7 +24,7 @@ const meta = 'https://graph.facebook.com/v25.0/';
 const google = 'https://oauth2.googleapis.com/token';
 const nt = 'https://chat.neuraltalk.com.br/api/v1/';
 class ReadError extends Error {}
-async function request(url, headers, body) {
+async function request(url, headers, body, classify) {
   assert(!body || url === google);
   const reply = await fetch(url, {
     headers: { Accept: 'application/json', ...headers },
@@ -33,7 +33,10 @@ async function request(url, headers, body) {
     redirect: 'error',
     signal: AbortSignal.timeout(9000),
   });
-  if (reply.status === 429 || reply.status === 401 || reply.status === 403) {
+  if (
+    reply.status === 429 ||
+    (!classify && (reply.status === 401 || reply.status === 403))
+  ) {
     await reply.body?.cancel().catch(() => {});
     throw new ReadError(error(reply.status));
   }
@@ -52,6 +55,8 @@ async function request(url, headers, body) {
   }
 
   if (!reply.ok) {
+    if (classify)
+      throw new ReadError(classify(data?.error?.code) || error(reply.status));
     if (data?.error === 'invalid_grant' || data?.error?.code === 190)
       throw new ReadError('reconnect');
     if ([4, 17, 32, 613].includes(data?.error?.code))
@@ -125,13 +130,66 @@ const providers = {
         : count(stats.subscriberCount),
     });
   },
+  async tiktok(a, call, now) {
+    // Sandbox access only. Shared refresh grants must never enter this service.
+    if (!a.token || !Number.isSafeInteger(a.expiresAt) || a.expiresAt <= now())
+      return result('reconnect');
+    assert(
+      typeof a.subject === 'string' &&
+        a.subject &&
+        typeof a.username === 'string' &&
+        a.username,
+    );
+    // Both invalid tokens and missing permissions use HTTP 401.
+    const classify = (code) => {
+      if (code === 'access_token_invalid') return 'reconnect';
+      if (code === 'scope_not_authorized') return 'forbidden';
+      if (code === 'rate_limit_exceeded') return 'wait';
+    };
+    const data = await call(
+      'https://open.tiktokapis.com/v2/user/info/?fields=open_id,username,video_count,follower_count',
+      bearer(a.token),
+      undefined,
+      classify,
+    );
+    if (a.expiresAt <= now()) return result('reconnect');
+    const code = data.error?.code;
+    if (code !== 'ok') return result(classify(code) || 'unavailable');
+    const user = data.data?.user;
+    if (
+      user?.open_id !== a.subject ||
+      user.username?.toLowerCase() !== a.username.toLowerCase()
+    )
+      return result('mismatch');
+    const publications = numeric(user.video_count);
+    const audience = numeric(user.follower_count);
+    if (publications === undefined || audience === undefined)
+      return result('forbidden');
+    return result('ok', { publications, audience });
+  },
   async googleSetup(a, call) {
+    assert(
+      typeof a.subject === 'string' &&
+        a.subject &&
+        (a.location === undefined ||
+          (typeof a.location === 'string' && numberId.test(a.location))),
+    );
     const auth = await access(a, call);
     const data = await call(
       'https://www.googleapis.com/oauth2/v2/userinfo?fields=id',
       auth,
     );
     if (a.subject !== data.id) return result('mismatch');
+    if (a.location) {
+      const name = 'locations/' + a.location;
+      const location = await call(
+        'https://mybusinessbusinessinformation.googleapis.com/v1/' +
+          name +
+          '?readMask=name',
+        auth,
+      );
+      return result(location.name === name ? 'ok' : 'mismatch');
+    }
     // A Google identity alone does not guarantee Business Profile access.
     await call(
       'https://mybusinessaccountmanagement.googleapis.com/v1/accounts?pageSize=1&fields=accounts%28name%29',
@@ -203,12 +261,14 @@ function reader(accounts, call = request, clock = Date.now) {
     if (charged && !acceptCost) return Promise.resolve(result('credit'));
     const next = { until: Infinity };
     next.pending = Promise.resolve()
-      .then(() => providers[account.provider](account, call))
+      .then(() => providers[account.provider](account, call, clock))
       .catch((e) => result(e instanceof ReadError ? e.message : 'unavailable'))
       .then((data) => {
         const when = clock();
         next.until =
           when + (charged ? 86400000 : data.state === 'wait' ? 900000 : 120000);
+        if (Number.isSafeInteger(account.expiresAt) && data.state === 'ok')
+          next.until = Math.min(next.until, account.expiresAt);
         return { ...data, checkedAt: new Date(when).toISOString() };
       });
     cache.set(path, next);
