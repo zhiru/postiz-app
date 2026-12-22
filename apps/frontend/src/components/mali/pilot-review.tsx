@@ -1,0 +1,686 @@
+'use client';
+
+import { useRef, useState, useEffect } from 'react';
+import useSWR from 'swr';
+import { Link2 } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
+import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
+import { useT } from '@gitroom/react/translation/get.transation.service.client';
+import { BrandMark } from '@gitroom/frontend/components/ui/logo.component';
+import {
+  CalendarIcon,
+  CheckmarkIcon,
+  CloseIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+} from '@gitroom/frontend/components/ui/icons';
+import s from './pilot-review.module.css';
+
+type Kind = 'APPROVAL' | 'COMMENT' | 'CHANGE_REQUEST' | 'REVISE';
+type Draft = {
+  id: string;
+  edition: number;
+  version: string;
+  sequence: number;
+  caption: string;
+  date: string;
+  canSimulate: boolean;
+  title: string;
+  channel: string;
+  media: { path: string; alt: string }[];
+  decision: Kind | 'PENDING';
+  simulatedFor: string | null;
+  history: {
+    by: string;
+    kind: Kind;
+    at: string;
+    note: string;
+    position: string | null;
+    edition: number;
+    sequence: number;
+    simulatedFor: string | null;
+  }[];
+};
+type Batch = { name: string; canConfirm: boolean; posts: Draft[] };
+type Pending = {
+  kind: Kind;
+  position: number;
+  version: string;
+  sequence: number;
+  edition: number;
+};
+
+function usePilot() {
+  const fetch = useFetch();
+  return useSWR<Batch>(
+    '/pilot-reviews',
+    async (key) => {
+      const res = await fetch(key);
+      if (!res.ok) throw new Error('Review unavailable');
+      return res.json();
+    },
+    {
+      refreshInterval: 7000,
+      revalidateOnFocus: true,
+      shouldRetryOnError: false,
+    },
+  );
+}
+
+const formatDate = (v: string) =>
+  new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(v));
+
+function Mark({
+  name,
+}: {
+  name: 'reel' | 'stack' | 'edit' | 'chat' | 'exit' | 'shield';
+}) {
+  const paths = {
+    reel: 'M4 4h16v16H4z M4 9h16M7 4l3 5m3-5 3 5m-6 3v5l5-2.5Z',
+    stack: 'M8 4h12v12H8zM4 8v12h12',
+    edit: 'M4 20l1-5L16 4l4 4L9 19zM13 7l4 4',
+    chat: 'M7 17h10a4 4 0 004-4V8a4 4 0 00-4-4H7a4 4 0 00-4 4v12l4-3z M8 9h8m-8 4h5',
+    exit: 'M10 4H4v16h6M9 12h12m-5-5 5 5-5 5',
+    shield: 'M12 3l8 3v5c0 5-5 9-8 10-3-1-8-5-8-10V6zM9 12l2 2 4-5',
+  };
+  return (
+    <svg
+      width="19"
+      height="19"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={paths[name]} />
+    </svg>
+  );
+}
+
+export function PilotReview() {
+  const t = useT();
+  const { data, error, mutate } = usePilot();
+  const wanted = useSearchParams().get('post');
+  const selected =
+    wanted === null ? 0 : (data?.posts.findIndex((p) => p.id === wanted) ?? -1);
+  const active = data?.posts[selected];
+  const [notice, setNotice] = useState('');
+  function select(idx: number) {
+    const id = data?.posts[idx]?.id;
+    if (!id) return;
+    window.history.replaceState(
+      null,
+      '',
+      '/piloto?post=' + encodeURIComponent(id),
+    );
+    setNotice('');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+  return (
+    <main className={s.page}>
+      <div className={s.top}>
+        <div className={s.brand}>
+          <BrandMark className={s.logo} />
+          <strong>Mali Posts</strong>
+        </div>
+        <nav>
+          {process.env.NEXT_PUBLIC_MALI_STUDIO==='true' && active && <a
+            href={'/marca/revisao?post='+encodeURIComponent(active.id)}
+            aria-label={t('ms_client_review','Client review')}
+            title={t('ms_client_review','Client review')}>
+             <Link2 size={18} aria-hidden="true"/>
+             <span>{t('ms_client_review','Client review')}</span>
+          </a>}
+          <a
+            href="/launches?display=list"
+            aria-label={t('mp_calendar', 'Calendar')}
+          >
+            <CalendarIcon size={18} />
+            <span>{t('mp_calendar', 'Calendar')}</span>
+          </a>
+          <a href="/auth/logout" aria-label={t('mp_exit', 'Sign out')}>
+            <Mark name="exit" />
+            <span>{t('mp_exit', 'Sign out')}</span>
+          </a>
+        </nav>
+      </div>
+      <div className={s.wrap}>
+        <div className={s.banner}>
+          <Mark name="shield" />
+          {t('mp_sandbox', 'Test only. Nothing will be published.')}
+        </div>
+        <div className={s.title}>
+          <h1>{t('mp_reviews', 'Approvals')}</h1>
+          <span>{data?.name}</span>
+        </div>
+        {error && (
+          <p role="alert" className={s.error}>
+            {t('mp_offline', 'Unable to refresh. Reconnect before confirming.')}{' '}
+            <button onClick={() => void mutate()}>
+              {t('mp_retry', 'Try again')}
+            </button>
+          </p>
+        )}
+        {!data && !error && (
+          <p role="status">{t('mp_loading', 'Loading drafts…')}</p>
+        )}
+        {data && !active && (
+          <p role="status">
+            {wanted !== null
+              ? t('mp_unavailable', 'This draft is unavailable for review.')
+              : t('mp_empty', 'No drafts for this profile.')}
+          </p>
+        )}
+        {data && data.posts.length > 0 && (
+          <>
+            <div
+              className={s.tabs}
+              role="group"
+              aria-label={t('mp_parts', 'Pilot drafts')}
+            >
+              {data.posts.map((post, i) => {
+                const reel = post.media[0].path.endsWith('.mp4');
+                return (
+                  <button
+                    key={post.id}
+                    onClick={() => select(i)}
+                    aria-pressed={selected === i}
+                  >
+                    <Mark name={reel ? 'reel' : 'stack'} />
+                    {reel ? 'Reel' : t('mp_carousel', 'Carousel')}
+                    {post.decision === 'APPROVAL' && (
+                      <CheckmarkIcon size={15} />
+                    )}
+                    {post.decision === 'CHANGE_REQUEST' && (
+                      <span
+                        aria-label={t('mp_changes', 'Changes requested')}
+                        className={s.signal}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <div role="status" aria-live="polite" className={s.notice}>
+              {notice}
+            </div>
+            {active && (
+              <DraftCard
+                key={active.id}
+                draft={active}
+                confirm={data.canConfirm}
+                offline={!!error}
+                notify={setNotice}
+                refresh={async () => {
+                  await mutate();
+                }}
+              />
+            )}
+          </>
+        )}
+        <p className={s.foot}>
+          PostQueen {process.env.NEXT_PUBLIC_APP_VERSION} ·{' '}
+          {t('mp_private', 'Private review')}
+        </p>
+      </div>
+    </main>
+  );
+}
+
+function DraftCard({
+  draft: p,
+  confirm,
+  offline,
+  notify,
+  refresh,
+}: {
+  draft: Draft;
+  confirm: boolean;
+  offline: boolean;
+  notify: (v: string) => void;
+  refresh: () => Promise<void>;
+}) {
+  const t = useT(),
+    fetch = useFetch();
+  const [page, setPage] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [note, setNote] = useState('');
+  const [warning, setWarning] = useState('');
+  const savedInput = useRef<{
+    kind: Kind;
+    value: string;
+    version: string;
+  } | null>(null);
+  const simulate = confirm && p.canSimulate;
+  const [failed, setFailed] = useState(false);
+  const track = useRef<HTMLDivElement>(null);
+  const currentSlide = useRef(0);
+  const trackWidth = useRef(0);
+  const movie = useRef<HTMLVideoElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const video = p.media[0].path.endsWith('.mp4');
+  const time = formatDate(p.date);
+  const labels: Record<Kind, string> = {
+    CHANGE_REQUEST: t('mp_request', 'Request changes'),
+    COMMENT: t('mp_comment', 'Comment'),
+    APPROVAL: simulate
+      ? t('mp_confirm', 'Approve and simulate')
+      : t('mp_approve', 'Approve'),
+    REVISE: t('mp_edit', 'Edit caption'),
+  };
+  const decision = p.simulatedFor
+    ? t('mp_simulated', 'Simulated schedule')
+    : p.decision === 'APPROVAL'
+      ? t('mp_approved', 'Approved')
+      : p.decision === 'CHANGE_REQUEST'
+        ? t('mp_changes', 'Changes requested')
+        : t('mp_waiting', 'In review');
+  function slide(n: number) {
+    const el = track.current;
+    if (!el || n < 0 || n >= p.media.length) return;
+    currentSlide.current = n;
+    setPage(n);
+    el.scrollTo({ left: n * el.clientWidth, behavior: 'instant' });
+  }
+  useEffect(() => {
+    const el = track.current;
+    if (!el) return;
+    trackWidth.current = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (!el.clientWidth || el.clientWidth === trackWidth.current) return;
+      // Preserve the selected slide when a browser resizes before its scroll event.
+      trackWidth.current = el.clientWidth;
+      el.scrollTo({
+        left: trackWidth.current * currentSlide.current,
+        behavior: 'instant',
+      });
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  function open(kind: Kind) {
+    movie.current?.pause();
+    setPending({
+      kind,
+      position: video ? Math.floor(movie.current?.currentTime || 0) : page,
+      version: p.version,
+      sequence: p.sequence,
+      edition: p.edition,
+    });
+    const backup = savedInput.current;
+    const restore = backup?.kind === kind && !!backup.value;
+    setNote(restore ? backup.value : kind === 'REVISE' ? p.caption : '');
+    setWarning(
+      restore
+        ? t(
+            'mp_restore',
+            'Unsaved text restored. Check the latest review before saving.',
+          )
+        : '',
+    );
+    notify('');
+    dialog.current?.showModal();
+  }
+  async function send() {
+    if (!pending || busy || offline || failed || changed) return;
+    setBusy(true);
+    setWarning('');
+    try {
+      const res = await fetch('/pilot-reviews/' + p.id + '/review-comments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: pending.kind,
+          version: pending.version,
+          sequence: pending.sequence,
+          comment: note.trim(),
+          simulate: pending.kind === 'APPROVAL' && simulate,
+          position: pending.position,
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch((): null => null);
+        if (res.status === 409) await refresh();
+        setWarning(
+          typeof data?.message === 'string'
+            ? data.message
+            : t('mp_problem', 'Unable to save. Check this draft.'),
+        );
+        return;
+      }
+      savedInput.current = null;
+      dialog.current?.close();
+      setPending(null);
+      notify(
+        pending.kind === 'APPROVAL' && simulate
+          ? t('mp_recorded', 'Simulation saved. The post is still a draft.')
+          : t('mp_saved', 'Saved to review history.'),
+      );
+      await refresh();
+    } catch {
+      setWarning(
+        t(
+          'mp_unclear',
+          'Connection lost. Check the history before trying again.',
+        ),
+      );
+      await refresh().catch(() => {});
+    } finally {
+      setBusy(false);
+    }
+  }
+  const changed =
+    pending &&
+    (pending.version !== p.version || pending.sequence !== p.sequence);
+  return (
+    <article className={s.grid}>
+      <section className={s.preview}>
+        <div className={s.account}>
+          <BrandMark className={s.avatar} />
+          <div>
+            <strong>@{p.channel.replace(/^@/, '')}</strong>
+            <small>
+              {time} · {t('mp_zone', 'Brasília time')}
+            </small>
+          </div>
+          <span className={s.edition}>v{p.edition}</span>
+        </div>
+        {video ? (
+          <video
+            className={s.video}
+            ref={movie}
+            controls
+            playsInline
+            preload="metadata"
+            src={p.media[0].path}
+            poster="/uploads/pilot/capa.jpg"
+            aria-label={p.title}
+            onError={() => setFailed(true)}
+          />
+        ) : (
+          <div className={s.deck}>
+            <div
+              className={s.track}
+              ref={track}
+              aria-label={p.title}
+              tabIndex={0}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                if (!el.clientWidth || el.clientWidth !== trackWidth.current)
+                  return;
+                currentSlide.current = Math.max(
+                  0,
+                  Math.min(
+                    p.media.length - 1,
+                    Math.round(el.scrollLeft / el.clientWidth),
+                  ),
+                );
+                setPage(currentSlide.current);
+              }}
+              onKeyDown={(e) => {
+                if (['ArrowRight', 'ArrowLeft'].includes(e.key)) {
+                  e.preventDefault();
+                  slide(page + (e.key === 'ArrowRight' ? 1 : -1));
+                }
+              }}
+            >
+              {p.media.map((m) => (
+                <img
+                  key={m.path}
+                  src={m.path}
+                  width={1080}
+                  height={1350}
+                  onError={() => setFailed(true)}
+                  alt={m.alt}
+                />
+              ))}
+            </div>
+            <div className={s.steps}>
+              <button
+                disabled={!page}
+                onClick={() => slide(page - 1)}
+                aria-label={t('mp_prev', 'Previous slide')}
+              >
+                <ChevronLeftIcon size={18} />
+              </button>
+              <div className={s.dots}>
+                {p.media.map((m, i) => (
+                  <button
+                    key={m.path}
+                    aria-current={i === page ? 'step' : undefined}
+                    aria-label={t('mp_slide', 'Slide') + ' ' + (i + 1)}
+                    onClick={() => slide(i)}
+                  >
+                    <i />
+                  </button>
+                ))}
+              </div>
+              <span aria-live="polite">
+                {page + 1} / {p.media.length}
+              </span>
+              <button
+                disabled={page === p.media.length - 1}
+                onClick={() => slide(page + 1)}
+                aria-label={t('mp_next', 'Next slide')}
+              >
+                <ChevronRightIcon size={18} />
+              </button>
+            </div>
+          </div>
+        )}
+        {failed && (
+          <p role="alert" className={s.error}>
+            {t('mp_missing', 'Media unavailable. Reload before reviewing.')}
+          </p>
+        )}
+      </section>
+      <section className={s.info}>
+        <div className={s.detail}>
+          <span className={s.status} data-result={p.decision}>
+            {decision}
+          </span>
+          {confirm && (
+            <button onClick={() => open('REVISE')} disabled={failed || offline}>
+              <Mark name="edit" />
+              {labels.REVISE}
+            </button>
+          )}
+        </div>
+        <h2>{p.title}</h2>
+        <p className={s.caption}>{p.caption}</p>
+        {confirm && !p.canSimulate && !p.simulatedFor && (
+          <p className={s.quiet}>
+            {t(
+              'mp_expired',
+              'The test time has passed. You can still approve this draft without a simulation.',
+            )}
+          </p>
+        )}
+        <div className={s.actions}>
+          <button
+            disabled={failed || offline}
+            onClick={() => open('CHANGE_REQUEST')}
+          >
+            <Mark name="chat" />
+            {labels.CHANGE_REQUEST}
+          </button>
+          <button
+            className={s.primary}
+            disabled={failed || offline || !!p.simulatedFor}
+            onClick={() => open('APPROVAL')}
+          >
+            <CheckmarkIcon size={17} />
+            {p.simulatedFor
+              ? t('mp_simulated', 'Simulated schedule')
+              : labels.APPROVAL}
+          </button>
+        </div>
+        <div className={s.detail}>
+          <h3>
+            {t('mp_history', 'History')} · {p.sequence}
+          </h3>
+          <button onClick={() => open('COMMENT')} disabled={failed || offline}>
+            <Mark name="chat" />
+            {labels.COMMENT}
+          </button>
+        </div>
+        {!p.history.length && (
+          <p className={s.quiet}>
+            {t(
+              'mp_shared',
+              'Your decisions and comments will appear here for both reviewers.',
+            )}
+          </p>
+        )}
+        <ol>
+          {p.history.map((c) => (
+            <li key={c.sequence}>
+              <strong>{c.by}</strong> ·{' '}
+              {c.kind === 'APPROVAL'
+                ? c.simulatedFor
+                  ? t('mp_simulated', 'Simulated schedule')
+                  : t('mp_approved', 'Approved')
+                : c.kind === 'CHANGE_REQUEST'
+                  ? t('mp_changes', 'Changes requested')
+                  : t('mp_comment', 'Comment')}
+              <small>
+                {formatDate(c.at)} · v{c.edition}
+                {c.position && ' · ' + c.position}
+              </small>
+              {c.note && <p>{c.note}</p>}
+            </li>
+          ))}
+        </ol>
+      </section>
+      <dialog
+        className={s.modal}
+        ref={dialog}
+        aria-labelledby="review-title"
+        onCancel={(e) => {
+          if (busy) e.preventDefault();
+        }}
+        onClose={() => {
+          if (
+            pending &&
+            changed &&
+            pending.kind !== 'APPROVAL' &&
+            note.trim()
+          ) {
+            savedInput.current = {
+              kind: pending.kind,
+              value: note,
+              version: pending.version,
+            };
+          }
+          setPending(null);
+        }}
+      >
+        {pending && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void send();
+            }}
+          >
+            <div className={s.detail}>
+              <h2 id="review-title">{labels[pending.kind]}</h2>
+              <button
+                type="button"
+                aria-label={t('mp_close', 'Close')}
+                disabled={busy}
+                onClick={() => dialog.current?.close()}
+              >
+                <CloseIcon size={18} />
+              </button>
+            </div>
+            <strong>{p.title}</strong>
+            <p>
+              @{p.channel.replace(/^@/, '')} · v{pending.edition}
+            </p>
+            <p>
+              {time} · {t('mp_zone', 'Brasília time')}
+            </p>
+            {pending.kind === 'APPROVAL' ? (
+              <p className={s.banner}>
+                <Mark name="shield" />
+                {t(
+                  'mp_sim_note',
+                  'Only your decision is saved. This will never send a post to Instagram.',
+                )}
+              </p>
+            ) : (
+              <label>
+                {pending.kind === 'REVISE'
+                  ? t(
+                      'mp_new',
+                      'New caption. Any previous approval will expire.',
+                    )
+                  : video
+                    ? t('mp_second', 'Reel at second') + ' ' + pending.position
+                    : t('mp_slide', 'Slide') + ' ' + (pending.position + 1)}
+                {pending.kind === 'REVISE' &&
+                  savedInput.current?.kind === 'REVISE' &&
+                  savedInput.current.version !== p.version && (
+                    <span className={s.latest}>
+                      {t('mp_current', 'Current caption')} · {p.caption}
+                    </span>
+                  )}
+                <textarea
+                  autoFocus
+                  required
+                  maxLength={2200}
+                  rows={pending.kind === 'REVISE' ? 8 : 4}
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder={t('mp_hint', 'Describe your suggestion…')}
+                />
+              </label>
+            )}
+            {(warning || changed || offline) && (
+              <p role="alert" className={s.error}>
+                {changed
+                  ? t(
+                      'mp_conflict',
+                      'A new review was saved. Reopen the draft to continue.',
+                    )
+                  : warning ||
+                    t('mp_problem', 'Unable to save. Check this draft.')}
+              </p>
+            )}
+            <button
+              className={s.primary}
+              type="submit"
+              disabled={
+                busy ||
+                !!changed ||
+                offline ||
+                failed ||
+                (pending.kind !== 'APPROVAL' && !note.trim())
+              }
+            >
+              <CheckmarkIcon size={18} />
+              {busy
+                ? t('mp_saving', 'Saving…')
+                : pending.kind === 'APPROVAL'
+                  ? simulate
+                    ? t('mp_confirm_btn', 'Confirm review')
+                    : t('mp_approve', 'Approve')
+                  : t('mp_record', 'Save')}
+            </button>
+          </form>
+        )}
+      </dialog>
+    </article>
+  );
+}

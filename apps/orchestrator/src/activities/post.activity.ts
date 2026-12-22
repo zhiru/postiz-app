@@ -331,6 +331,12 @@ export class PostActivity {
     await this._postService.settlePublish(id, postId);
   }
 
+  private canLoadInStandardWorkflow(identifier: string | undefined) {
+    // An imported channel can be stored before it has a credential-free
+    // publishing workflow. Never serialize it into the legacy post history.
+    return !!identifier && !!this._integrationManager.getSocialIntegration(identifier);
+  }
+
   @ActivityMethod()
   async getPost(orgId: string, postId: string) {
     if (isBillingEnabled()) {
@@ -347,7 +353,7 @@ export class PostActivity {
     // delete for this activity's purposes — there is nothing to publish — but
     // reading `deletedAt` off it threw instead, and a throwing activity is one
     // Temporal retries forever rather than a workflow that finishes.
-    if (!post || post.deletedAt) {
+    if (!post || post.deletedAt || !this.canLoadInStandardWorkflow(post.integration?.providerIdentifier)) {
       return false;
     }
 
@@ -391,7 +397,17 @@ export class PostActivity {
       true,
       orgId
     );
-    if (!getPosts || getPosts.length === 0 || getPosts[0].parentPostId) {
+    if (!getPosts?.length || getPosts[0].parentPostId) return [];
+    // getPostsRecursively loads the channel on the root only. The remaining
+    // entries are comments. Check any channel included on a child as well.
+    const channel = getPosts[0].integration;
+    if (
+      !this.canLoadInStandardWorkflow(channel?.providerIdentifier) ||
+      getPosts.slice(1).some((post) =>
+        (post.integrationId && post.integrationId !== channel?.id) ||
+        (post.integration && !this.canLoadInStandardWorkflow(post.integration.providerIdentifier))
+      )
+    ) {
       return [];
     }
 

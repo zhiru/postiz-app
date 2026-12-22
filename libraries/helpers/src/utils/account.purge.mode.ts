@@ -11,6 +11,15 @@ export const accountPurgeMode = (
   value = process.env.ACCOUNT_PURGE_MODE
 ): AccountPurgeMode => {
   const mode = (value || '').trim().toLowerCase();
+  // This port is an evaluation. The stock plan does not yet cover the
+  // additional profile, credential and workflow data. Reject a conflicting
+  // configuration instead of reporting a partial purge as successful.
+  if (
+    (process.env.MALI_COMPATIBILITY_PORT === 'true' || process.env.MALI_PILOT === 'true') &&
+    (mode === 'on' || mode === 'dry-run')
+  ) {
+    throw new Error('Mali evaluation requires ACCOUNT_PURGE_MODE=off');
+  }
   return mode === 'on' || mode === 'dry-run' ? mode : 'off';
 };
 

@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>Revisão privada · PostQueen</title>
+    <link rel="icon" href="/branding/mali-icon.svg" />
+    <link rel="stylesheet" href="/visita/guest.css" />
+    <script defer src="/visita/guest.js"></script>
+  </head>
+  <body>
+    <header>
+      <img src="/branding/mali-icon.svg" width="28" height="28" alt="" /><strong
+        >PostQueen</strong
+      ><small>Homologação</small>
+    </header>
+    <main>
+      <form class="box narrow" id="access">
+        <div class="mark">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="4" y="10" width="16" height="11" rx="3" />
+            <path d="M7 10V7a5 5 0 0 1 10 0v3m-5 4v3" />
+          </svg>
+        </div>
+        <h1 id="title">Revisão privada</h1>
+        <p>
+          Use o código que recebeu junto com o link. Este ambiente é de teste.
+          Nada será publicado.
+        </p>
+        <label
+          >Código de acesso<input
+            id="code"
+            required
+            autocomplete="off"
+            type="password"
+            maxlength="90"
+            autocapitalize="none"
+            spellcheck="false"
+            placeholder="Cole o código aqui"
+        /></label>
+        <button class="main">
+          <svg viewBox="0 0 24 24">
+            <path
+              d="M10 17l5-5-5-5M4 12h11M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"
+            /></svg
+          >Abrir convite
+        </button>
+        <p id="error" role="alert"></p>
+      </form>
+      <section hidden id="content">
+        <div class="box" id="post">
+          <h1 tabindex="-1" id="subject"></h1>
+          <p id="meta"></p>
+          <div id="preview">
+            <div id="asset"></div>
+            <div id="paging">
+              <button type="button" aria-label="Lâmina anterior" id="prev">
+                <svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6" /></svg>
+              </button>
+              <small aria-live="polite" id="count"></small>
+              <button type="button" aria-label="Próxima lâmina" id="next">
+                <svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
+              </button>
+            </div>
+          </div>
+          <div id="caption"></div>
+        </div>
+        <div>
+          <form id="respond" class="box">
+            <h2 id="action">Sua revisão</h2>
+            <p id="consent">
+              A equipe verá sua decisão. Use um e-mail de teste. A aprovação não
+              gera uma publicação.
+            </p>
+            <label
+              >Seu nome<input
+                id="name"
+                required
+                maxlength="75"
+                autocomplete="name"
+            /></label>
+            <div id="feedback">
+              <label
+                >E-mail<input
+                  id="email"
+                  type="email"
+                  autocomplete="email"
+                  maxlength="254"
+                  placeholder="revisao@example.test"
+              /></label>
+              <label
+                >Observação <small id="position"></small
+                ><textarea
+                  id="note"
+                  rows="4"
+                  maxlength="2000"
+                  placeholder="O que devemos manter ou ajustar?"
+                ></textarea>
+              </label>
+            </div>
+            <div class="buttons">
+              <button class="main" id="approve" value="APPROVAL">
+                <svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6" /></svg
+                >Aprovar versão
+              </button>
+              <button id="change" value="CHANGE_REQUEST">
+                <svg viewBox="0 0 24 24">
+                  <path d="m15 5 4 4M5 15 17 3l4 4L9 19l-5 1 1-5Z" /></svg
+                >Pedir ajustes
+              </button>
+              <button id="comment" value="COMMENT">
+                <svg viewBox="0 0 24 24">
+                  <path
+                    d="M5 18 3 21V5q0-2 2-2h14q2 0 2 2v11q0 2-2 2ZM8 9h8m-8 4h5"
+                  /></svg
+                >Comentar
+              </button>
+              <button class="main" id="accept" value="ACCEPT">
+                <svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6" /></svg
+                >Aceitar convite
+              </button>
+            </div>
+          </form>
+          <div id="message" tabindex="-1" role="status"></div>
+          <button id="refresh" type="button" hidden>Atualizar revisão</button>
+          <p id="expiry"></p>
+          <section id="history" class="box"></section>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

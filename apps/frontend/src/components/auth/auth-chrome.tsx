@@ -151,7 +151,7 @@ export const AuthFooter = ({ year }: { year: number }) => {
 
   return (
     <footer className="flex items-center justify-between gap-[16px] text-[12px] text-textItemBlur">
-      <span>© {year} PostQueen</span>
+      <span>© {year} Mali Posts</span>
       {/* Only link legal pages this deployment actually serves — a self-hosted
           install without LEGAL_URL would otherwise footer-link two 404s. */}
       {!!legalUrl && (

@@ -1,0 +1,6 @@
+.env*
+/private/
+/data/
+/release/
+/comparativo/
+/fixture/

@@ -156,6 +156,8 @@ describe('posts in a calendar window', () => {
     for (const where of wheres) {
       assert.deepEqual(where.AND, [{ OR: [{ organizationId: 'org-1' }] }]);
       assert.deepEqual(where.integration, {
+        // Dedicated NeuralTalk drafts are never part of the social calendar.
+        providerIdentifier: { not: 'neuraltalk' },
         deletedAt: null,
         organizationId: 'org-1',
         customerId: 'cust-1',

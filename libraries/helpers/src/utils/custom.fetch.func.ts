@@ -46,6 +46,10 @@ export const customFetch = (
             .find((p) => p.includes('impersonate='))
             ?.split('=')[1];
 
+    const profile = typeof window !== 'undefined' &&
+      /^\/(studio|flows|automations|integrations\/neuraltalk)(?:\/|\?|$)/.test(url)
+      ? window.sessionStorage.getItem('maliActiveProfile')
+      : undefined;
     const fetchRequest = await fetch(params.baseUrl + url, {
       ...(secured ? { credentials: 'include' } : {}),
       ...(newRequestObject || options),
@@ -58,6 +62,7 @@ export const customFetch = (
         ...(options.body instanceof FormData
           ? {}
           : { 'Content-Type': 'application/json' }),
+        ...(profile ? { showprofile: profile } : {}),
         Accept: 'application/json',
         ...(loggedAuth ? { auth: loggedAuth } : {}),
         ...options?.headers,

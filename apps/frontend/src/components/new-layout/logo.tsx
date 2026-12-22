@@ -70,14 +70,11 @@ export const Logo = ({
     >
       {variant === 'header' ? (
         <>
-          <span className="grid size-[30px] shrink-0 place-items-center rounded-[9px] bg-gradient-to-br from-pqBrandGradFrom to-pqBrandGradTo">
-            <BrandMark className="size-full text-white" />
-          </span>
-          {!collapsed && (
-            <span className="flex min-w-0 items-baseline gap-[6px]">
-              <span className="truncate font-display text-[16.5px] font-[700] -tracking-[0.3px] text-pqText">
-                PostQueen
-              </span>
+          {collapsed ? (
+            <BrandMark className="size-[30px] shrink-0" />
+          ) : (
+            <span className="flex min-w-0 items-center gap-[6px]">
+              <PostQueenLogo wordmark />
               <span className="shrink-0 text-[10.5px] font-[600] tabular-nums text-pqSoft">
                 {appVersionLabel}
               </span>

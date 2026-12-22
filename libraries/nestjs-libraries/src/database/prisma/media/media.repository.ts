@@ -27,6 +27,13 @@ const mediaTypeFilter = (type?: MediaListType) =>
 export class MediaRepository {
   constructor(private _media: PrismaRepository<'media'>) {}
 
+  findAutomationMedia(org: string, id: string, profileId?: string) {
+    return this._media.model.media.findFirst({
+      where: { id, organizationId: org, deletedAt: null, ...(profileId ? { profileId } : {}) },
+      select: { id: true, path: true, status: true, type: true, fileSize: true },
+    });
+  }
+
   saveFile(
     org: string,
     fileName: string,

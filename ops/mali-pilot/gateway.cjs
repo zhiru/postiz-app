@@ -1,0 +1,705 @@
+// The only ingress in the pilot. Both the application and data networks are internal.
+const http = require("node:http");
+const { readFileSync, createReadStream, statSync } = require("node:fs");
+const { randomBytes } = require("node:crypto");
+const { pipeline } = require("node:stream/promises");
+const { join } = require("node:path");
+const origin = process.env.PILOT_ORIGIN;
+const profile = process.env.PILOT_PROFILE;
+const database = process.env.PILOT_DB;
+if (
+  new URL(origin).origin !== origin ||
+  !origin.startsWith("https://") ||
+  !/^[a-f0-9-]{36}$/.test(profile) ||
+  !["postqueen_qa", "postqueen_hml"].includes(database)
+)
+  throw Error("Missing pilot settings");
+const reviewers = require("./reviewers.cjs");
+const login = readFileSync(join(__dirname, "login.html"), "utf8");
+const sessions = new Map();
+const lifetime = 7 * 86400;
+const name = "__Host-pq-studio";
+const attempts = [];
+function send(res, status, body = "", type = "text/plain; charset=utf-8") {
+  res.writeHead(status, { "Content-Type": type });
+  res.end(body);
+}
+function enter(res, query, status = 200, message = "") {
+  return send(
+    res,
+    status,
+    login
+      .replace(
+        'action="/entrar"',
+        'action="/entrar' + query.replaceAll("&", "&amp;") + '"',
+      )
+      .replace(
+        "<!--error-->",
+        message ? '<p role="alert">' + message + "</p>" : "",
+      ),
+    "text/html; charset=utf-8",
+  );
+}
+function redirect(res, path) {
+  res.writeHead(303, { Location: path });
+  res.end();
+}
+function setSession(res, id) {
+  res.setHeader(
+    "Set-Cookie",
+    name +
+      "=" +
+      id +
+      "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=" +
+      (id ? lifetime : 0),
+  );
+}
+async function collect(req, max) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > max) throw new RangeError("Limit");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+async function identify(req, res, target, query) {
+  if (
+    !req.headers["content-type"]?.startsWith(
+      "application/x-www-form-urlencoded",
+    )
+  )
+    return send(res, 415);
+  const now = Date.now();
+  while (attempts.length && attempts[0] < now - 60000) attempts.shift();
+  if (attempts.length >= 20)
+    return enter(
+      res,
+      query,
+      429,
+      "Muitas tentativas. Aguarde um minuto e tente de novo.",
+    );
+  attempts.push(now);
+  const form = new URLSearchParams((await collect(req, 2048)).toString("utf8"));
+  const alias = form.get("user")?.trim().toLowerCase();
+  const password = form.get("pass");
+  const denied = () =>
+    enter(res, query, 401, "Confira o usuário e a senha de teste.");
+  if (!reviewers.includes(alias) || !password || password.length > 128)
+    return denied();
+  const auth = await fetch("http://backend:3000/auth/login", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin,
+      "user-agent": "Mali pilot",
+    },
+    body: JSON.stringify({
+      email: alias + "@pilot.invalid",
+      password,
+      provider: "LOCAL",
+    }),
+    redirect: "error",
+    signal: AbortSignal.timeout(12000),
+  });
+  const jwt = auth.headers
+    .getSetCookie()
+    .find((c) => c.startsWith("auth="))
+    ?.split(";")[0]
+    .slice(5);
+  await auth.body?.cancel();
+  if (auth.status === 429)
+    return enter(
+      res,
+      query,
+      429,
+      "Aguarde um pouco antes de entrar novamente.",
+    );
+  if (auth.status >= 500)
+    return enter(
+      res,
+      query,
+      503,
+      "O painel está indisponível. Tente de novo em instantes.",
+    );
+  if (!auth.ok || !jwt) return denied();
+  for (const [id, s] of sessions) if (s.until < now) sessions.delete(id);
+  if (sessions.size >= 128) sessions.delete(sessions.keys().next().value);
+  const id = randomBytes(32).toString("hex");
+  sessions.set(id, { jwt, until: now + lifetime * 1000 });
+  setSession(res, id);
+  return redirect(res, target);
+}
+async function media(req, res, file) {
+  let size;
+  try {
+    size = statSync(file).size;
+  } catch {
+    return send(res, 404);
+  }
+  const type =
+    {
+      pdf: "application/pdf",
+      js: "text/javascript",
+      css: "text/css",
+      mp3: "audio/mpeg",
+      jpg: "image/jpeg",
+      jpeg: "image/jpeg",
+      webm: "video/webm",
+      mov: "video/quicktime",
+      m4v: "video/mp4",
+      avif: "image/avif",
+      gif: "image/gif",
+    }[file.split(".").at(-1).toLowerCase()] ||
+    (file.endsWith(".mp4")
+      ? "video/mp4"
+      : file.endsWith(".jpg")
+        ? "image/jpeg"
+        : file.endsWith(".png")
+          ? "image/png"
+          : file.endsWith(".webp")
+            ? "image/webp"
+            : "image/svg+xml");
+  const range = req.headers.range;
+  let start = 0,
+    end = size - 1;
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (match) {
+      start = match[1]
+        ? Number(match[1])
+        : Math.max(0, size - Number(match[2]));
+      if (match[1] && match[2]) end = Math.min(size - 1, Number(match[2]));
+    }
+    if (!match || (!match[1] && !match[2]) || start > end || start >= size) {
+      res.setHeader("Content-Range", "bytes */" + size);
+      return send(res, 416);
+    }
+    res.setHeader("Content-Range", "bytes " + start + "-" + end + "/" + size);
+  }
+  res.writeHead(range ? 206 : 200, {
+    "Content-Type": type,
+    "Content-Length": end - start + 1,
+    "Accept-Ranges": "bytes",
+  });
+  if (req.method === "HEAD") return res.end();
+  await pipeline(createReadStream(file, { start, end }), res);
+}
+// Private homologation only. No public registration or third party authorization.
+const gates = {
+  read: /^\/api\/(?:studio|profiles|flows|automations|analytics|integrations|pilot-reviews|posts|sets|signatures|media|settings|notifications|announcements|autopost|webhooks|clipping|billing|approved-apps|oauth-app|third-party|user)(?:\/|$)/,
+  write:
+    /^\/api\/(?:studio\/(?:reviews|brand|control|social|credentials|rules|repost(?:\/[\w-]+)?)|profiles(?:\/[a-z0-9-]+(?:\/members(?:\/[a-z0-9-]+)?)?)?|posts(?:\/(?:valid|credits|separate-posts|tags(?:\/[\w-]+)?|comments(?:\/[\w-]+(?:\/resolve)?)?|[\w-]+(?:\/(?:comments|repeat|date|status))?))?|pilot-reviews\/[\w-]+\/review-comments|signatures(?:\/[\w-]+)?|sets(?:\/[\w-]+)?|media\/(?:upload-server|upload-simple|information|[\w-]+)|flows(?:\/[\w-]+(?:\/(?:canvas|quick-update|status))?)?|automations(?:\/[\w-]+(?:\/activate)?)?|integrations\/(?:neuraltalk\/(?:simulation|channels\/[\w-]+\/publications)|[\w-]+\/(?:time|nickname|custom-name|customer-name|group))|user\/(?:personal|timezone|email-notifications|review-ask|product-news)|notifications(?:\/[\w-]+)?)\/?$/i,
+  blocked:
+    /^\/api\/(?:integrations\/(?:social|provider|telegram|moltbook|neuraltalk\/(?:connect|default-connection|accounts|inboxes))|user\/(?:impersonate|password|api-key|delete-account|identities\/)|flows\/webhook-config|analytics\/refresh|posts\/(?:generator|group\/[^/]+\/debug-export)|media\/generate-|billing\/(?:portal|checkout))/,
+};
+function refuse(res) {
+  return send(
+    res,
+    403,
+    JSON.stringify({
+      message:
+        "Indisponível na homologação. Use os canais de simulação e dados de teste.",
+    }),
+    "application/json; charset=utf-8",
+  );
+}
+function readCookie(req, key) {
+  return (req.headers.cookie || "")
+    .split(";")
+    .map((c) => c.trim())
+    .find((c) => c.startsWith(key + "="))
+    ?.slice(key.length + 1);
+}
+function targetAfterLogin(url) {
+  const area = (url.searchParams.get("ir") || url.pathname.slice(1)).match(
+    /^marca(?:[/-](revisao|persona|repost|instagram|comentarios|relatorios|publicacoes|credenciais|equipe|canais|status))?\/?$/,
+  );
+  if (area) {
+    const post = url.searchParams.get("post");
+    return (
+      "/marca/" +
+      (area[1] || "revisao") +
+      (area[1] === "revisao" && /^[a-zA-Z0-9_-]{1,90}$/.test(post || "")
+        ? "?post=" + post
+        : "")
+    );
+  }
+  const id =
+    url.searchParams.get("post") || url.pathname.match(/^\/p\/([\w-]+)$/)?.[1];
+  if (id && /^[a-zA-Z0-9-]{1,64}$/.test(id)) return "/piloto?post=" + id;
+  if (url.searchParams.has("post") || url.pathname.startsWith("/p/"))
+    return "/piloto?post=indisponivel";
+  const to = (url.searchParams.get("ir") || url.pathname.slice(1)).split(
+    "/",
+  )[0];
+  if (
+    /^(?:piloto|perfis|automacoes|neuraltalk|analytics|settings|channels|media|comparativo|connections|launches)$/.test(
+      to,
+    )
+  )
+    return "/" + to + (to === "comparativo" ? "/" : "");
+  return "/launches?display=month";
+}
+function loginQuery(url) {
+  const target = targetAfterLogin(url);
+  if (target.startsWith("/piloto?post=")) return target.slice(7);
+  if (target.startsWith("/marca/"))
+    return "?ir=marca-" + target.slice(7).replace("?post=", "&post=");
+  if (target.includes("?")) return "";
+  return "?ir=" + target.split("/")[1];
+}
+async function forward(req, res, url, api, session) {
+  const path = url.pathname;
+  const selected = req.headers.showprofile || profile;
+  if (!/^[a-zA-Z0-9_-]{1,80}$/.test(selected)) return refuse(res);
+  const requestedLanguage = readCookie(req, "i18next");
+  const lng = /^[a-z]{2}(?:-[A-Za-z]{2,5})?$/.test(requestedLanguage || "")
+    ? requestedLanguage
+    : "pt-BR";
+  const mode = readCookie(req, "mode") === "dark" ? "dark" : "light";
+  const headers = {
+    "accept-language": lng,
+    accept: req.headers.accept || "*/*",
+    cookie:
+      "auth=" +
+      session.jwt +
+      "; i18next=" +
+      lng +
+      "; mode=" +
+      mode +
+      "; showprofile=" +
+      selected,
+    showprofile: selected,
+    "x-forwarded-host": new URL(origin).host,
+    "x-forwarded-proto": "https",
+  };
+  if (api) headers.origin = origin;
+  if (!api) {
+    if (!requestedLanguage)
+      res.setHeader(
+        "Set-Cookie",
+        "i18next=pt-BR; Path=/; Secure; SameSite=Lax",
+      );
+    for (const k of [
+      "rsc",
+      "next-router-state-tree",
+      "next-router-prefetch",
+      "next-url",
+      "next-router-segment-prefetch",
+    ]) {
+      if (req.headers[k]) headers[k] = req.headers[k];
+    }
+  }
+  const init = {
+    method: req.method,
+    headers,
+    redirect: "manual",
+    signal: AbortSignal.timeout(
+      path === "/api/notifications/stream" ? 85000 : 120000,
+    ),
+  };
+  if (!["GET", "HEAD"].includes(req.method)) {
+    const type = req.headers["content-type"] || "";
+    const multipart =
+      type.startsWith("multipart/form-data;") &&
+      /^\/api\/media\/upload-(server|simple)$/.test(path);
+    if (multipart) {
+      if (
+        !req.headers["content-length"] ||
+        Number(req.headers["content-length"]) > 100 * 1024 * 1024
+      )
+        return send(res, 413);
+      headers["content-type"] = type;
+      headers["content-length"] = req.headers["content-length"];
+      init.body = req;
+      init.duplex = "half";
+    } else {
+      const data = await collect(req, 2 * 1024 * 1024);
+      if (data.length) {
+        if (type.split(";")[0].trim() !== "application/json")
+          return send(res, 415);
+        headers["content-type"] = "application/json";
+        let input;
+        try {
+          input = JSON.parse(data);
+        } catch {
+          return send(res, 400);
+        }
+        if (
+          /^\/api\/posts\/?$/.test(path) &&
+          !["draft", "schedule"].includes(input?.type)
+        )
+          return refuse(res);
+        init.body = data;
+      }
+    }
+  }
+  const dest = api
+    ? "http://backend:3000" + path.slice(4)
+    : "http://frontend:4200" + path;
+  const reply = await fetch(dest + url.search, init);
+  if (reply.status >= 300 && reply.status < 400) {
+    const target = new URL(reply.headers.get("location") || "/", origin);
+    await reply.body?.cancel();
+    if (
+      ![
+        new URL(origin).host,
+        "frontend:4200",
+        "localhost:4200",
+        "0.0.0.0:4200",
+      ].includes(target.host) ||
+      target.pathname.startsWith("//")
+    )
+      return refuse(res);
+    return redirect(res, target.pathname + target.search);
+  }
+  if (reply.status >= 500) {
+    await reply.body?.cancel();
+    return send(
+      res,
+      503,
+      api
+        ? JSON.stringify({
+            message: "A operação não está disponível neste ambiente de teste.",
+          })
+        : "Não foi possível abrir a página. Tente novamente.",
+      api ? "application/json" : "text/plain; charset=utf-8",
+    );
+  }
+  if (!api && path.startsWith("/_next/static/") && reply.ok)
+    res.setHeader("Cache-Control", "private, max-age=86400, immutable");
+  const responseType =
+    reply.headers.get("content-type") || "application/octet-stream";
+  if (api && path === "/api/studio/export" && reply.ok)
+    res.setHeader(
+      "Content-Disposition",
+      'attachment; filename="relatorio-mali.csv"',
+    );
+  if (responseType.startsWith("text/event-stream")) {
+    res.on("close", () => reply.body?.cancel().catch(() => {}));
+  }
+  res.writeHead(reply.status, { "Content-Type": responseType });
+  if (reply.body) await pipeline(reply.body, res);
+  else res.end();
+}
+// Reviewers and invitees never acquire an application session. Recheck
+// validity and permissions on every request, including video range requests.
+const temporary = new Map();
+const entries = new Map();
+const guestFiles = new Map([
+  ["guest.html", "text/html; charset=utf-8"],
+  ["guest.css", "text/css; charset=utf-8"],
+  ["guest.js", "text/javascript; charset=utf-8"],
+]);
+function showGuest(res, key) {
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader(
+    "Content-Security-Policy",
+    "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; img-src 'self'; font-src 'self'; media-src 'self'; style-src 'self'; script-src 'self'; form-action 'none'; connect-src 'self'",
+  );
+  return send(
+    res,
+    200,
+    readFileSync(join(__dirname, key)),
+    guestFiles.get(key),
+  );
+}
+const guestRoute =
+  /^\/(convite|revisao)\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?:\/midia\/([0-9]|1[0-9]))?$/;
+async function guest(req, res, match, read) {
+  const [, kind, id, item] = match;
+  if (read && item === undefined) return showGuest(res, "guest.html");
+  const deny = (
+    status,
+    message = "Acesso indisponível. Confira o código ou peça um novo convite.",
+  ) =>
+    send(
+      res,
+      status,
+      JSON.stringify({ message }),
+      "application/json; charset=utf-8",
+    );
+  if (
+    (item !== undefined && (!read || kind !== "revisao")) ||
+    (!read &&
+      (req.method !== "POST" ||
+        req.headers["content-type"]?.split(";")[0] !== "application/json"))
+  )
+    return deny(405);
+  const key = "__Host-pq-g-" + id;
+  const now = Date.now();
+  for (const [k, v] of temporary) if (v.until <= now) temporary.delete(k);
+  for (const [k, v] of entries) if (v.end <= now) entries.delete(k);
+  const sessionId = readCookie(req, key);
+  const active = temporary.get(sessionId);
+  const allowed = active && active.id === id && active.kind === kind;
+  let input;
+  if (read) input = { action: "media", index: Number(item) };
+  else {
+    try {
+      input = JSON.parse(await collect(req, 16000));
+    } catch {
+      return deny(400);
+    }
+    if (
+      !input ||
+      !["open", kind === "convite" ? "accept" : "respond"].includes(
+        input.action,
+      )
+    )
+      return deny(400);
+  }
+  const unlock = input.action === "open" && typeof input.code === "string";
+  if (!unlock && !allowed) return deny(401);
+  let tries;
+  if (unlock) {
+    tries = entries.get(id) || { count: 0, end: now + 300000 };
+    if (tries.count >= 10 || entries.size >= 2048)
+      return deny(429, "Aguarde cinco minutos para tentar de novo.");
+    tries.count++;
+    entries.set(id, tries);
+  } else if (!read) {
+    if (active.window < now) {
+      active.window = now + 60000;
+      active.count = 0;
+    }
+    if (++active.count > 35)
+      return deny(429, "Aguarde um minuto para tentar de novo.");
+  }
+  const code = unlock ? input.code : active.code;
+  const remote = await fetch("http://backend:3000/studio-guest/" + kind, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin },
+    body: JSON.stringify({ ...input, id, code }),
+    signal: AbortSignal.timeout(15000),
+    redirect: "error",
+  });
+  if (remote.status >= 500) {
+    await remote.body?.cancel();
+    return deny(503, "O serviço está indisponível. Tente novamente.");
+  }
+  const data = await remote.json();
+  if (!remote.ok) {
+    if (allowed && !unlock && remote.status === 404)
+      temporary.delete(sessionId);
+    return deny(
+      remote.status,
+      [400, 403, 409, 429].includes(remote.status) &&
+        typeof data.message === "string"
+        ? data.message
+        : undefined,
+    );
+  }
+  if (read) {
+    return typeof data.path === "string" &&
+      /^\/uploads\/(?:pilot|\d{4}\/\d{2}\/\d{2})\/[\w-]+\.(?:mp4|jpg|jpeg|png|webp|gif|mov|webm|m4v|avif)$/i.test(
+        data.path,
+      )
+      ? media(req, res, "/media" + data.path.slice(8))
+      : deny(404);
+  }
+  if (unlock) {
+    entries.delete(id);
+    if (allowed) temporary.delete(sessionId);
+    if (temporary.size >= 512) temporary.delete(temporary.keys().next().value);
+    const ticket = randomBytes(32).toString("hex");
+    const ttl = Math.min(
+      10800,
+      Math.ceil((Date.parse(data.expiresAt) - now) / 1000),
+    );
+    if (!(ttl > 0)) return deny(404);
+    temporary.set(ticket, {
+      id,
+      kind,
+      code,
+      until: now + ttl * 1000,
+      window: now + 60000,
+      count: 0,
+    });
+    res.setHeader(
+      "Set-Cookie",
+      key +
+        "=" +
+        ticket +
+        "; Path=/; Max-Age=" +
+        ttl +
+        "; HttpOnly; Secure; SameSite=Strict",
+    );
+  } else if (input.action === "accept") {
+    temporary.delete(sessionId);
+    res.setHeader(
+      "Set-Cookie",
+      key + "=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict",
+    );
+  }
+  return send(
+    res,
+    200,
+    JSON.stringify(data),
+    "application/json; charset=utf-8",
+  );
+}
+
+async function serve(req, res) {
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "same-origin");
+  res.setHeader(
+    "Permissions-Policy",
+    "camera=(), microphone=(), geolocation=()",
+  );
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader(
+    "Content-Security-Policy",
+    "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self' blob:; worker-src 'self' blob:; img-src 'self' data: blob:; connect-src 'self'; form-action 'self'",
+  );
+  if (
+    !req.url.startsWith("/") ||
+    req.url.startsWith("//") ||
+    req.url.includes("\\") ||
+    req.url.length > 6000
+  )
+    return send(res, 400);
+  const url = new URL(req.url, origin);
+  const path = url.pathname;
+  if (url.origin !== origin || /%(?:2f|5c|2e|25|00)/i.test(path))
+    return send(res, 400);
+  const read = req.method === "GET" || req.method === "HEAD";
+  if (
+    !read &&
+    (!["POST", "PUT", "PATCH", "DELETE"].includes(req.method) ||
+      req.headers.origin !== origin)
+  )
+    return send(res, 403);
+  const id = (req.headers.cookie || "")
+    .split(";")
+    .map((c) => c.trim())
+    .find((c) => c.startsWith(name + "="))
+    ?.slice(name.length + 1);
+  const external = path.match(guestRoute);
+  if (external && !url.search) return guest(req, res, external, read);
+  if (read && /^\/visita\/guest\.(js|css)$/.test(path))
+    return showGuest(res, path.slice(8));
+  if (/^\/(convite|revisao|visita)(\/|$)/.test(path)) return send(res, 404);
+  const session = sessions.get(id);
+  const valid = session?.until > Date.now();
+  const requestedTarget = targetAfterLogin(url);
+  const query = loginQuery(url);
+  if (path === "/entrar") {
+    if (read && valid) return redirect(res, requestedTarget);
+    return read
+      ? enter(res, query)
+      : req.method === "POST"
+        ? identify(req, res, requestedTarget, query)
+        : refuse(res);
+  }
+  if (read && path === "/robots.txt")
+    return send(res, 200, "User-agent: *\nDisallow: /\n");
+  if (read && (path === "/favicon.ico" || path === "/branding/mali-icon.svg"))
+    return media(req, res, "/branding/mali-icon.svg");
+  if (
+    (read && path === "/auth/logout") ||
+    (req.method === "POST" && path === "/api/user/logout")
+  ) {
+    sessions.delete(id);
+    setSession(res, "");
+    if (read) return redirect(res, "/entrar");
+    return send(res, 200, "{}", "application/json");
+  }
+  const api = path.startsWith("/api/");
+  if (!valid) {
+    if (
+      read &&
+      !api &&
+      !/^\/(?:uploads|_next|branding|icons|comparativo\/img)\//.test(path)
+    )
+      return redirect(res, "/entrar" + query);
+    return send(res, 401);
+  }
+  if (
+    read &&
+    (path === "/" ||
+      path === "/auth" ||
+      path.startsWith("/auth/") ||
+      path.startsWith("/p/"))
+  )
+    return redirect(res, requestedTarget);
+  if (read && path === "/comparativo") return redirect(res, "/comparativo/");
+  if (read && path === "/comparativo/") {
+    return send(
+      res,
+      200,
+      readFileSync("/comparativo/index.html"),
+      "text/html; charset=utf-8",
+    );
+  }
+  if (
+    read &&
+    /^\/comparativo\/(?:img\/[a-z0-9-]+\.jpg|comparativo\.pdf|guia\.css|guia\.js)$/.test(
+      path,
+    )
+  )
+    return media(req, res, path);
+  if (
+    read &&
+    /^\/branding\/mali-(?:logo\.webp|apple-touch-icon\.png)$/.test(path)
+  )
+    return media(req, res, path);
+  if (
+    read &&
+    /^\/uploads\/(?:pilot|\d{4}\/\d{2}\/\d{2})\/[a-zA-Z0-9_-]+\.(?:mp4|jpg|jpeg|png|webp|gif|mov|webm|m4v|mp3|avif)$/i.test(
+      path,
+    )
+  )
+    return media(req, res, "/media" + path.slice(8));
+  if (api) {
+    if (
+      gates.blocked.test(path) ||
+      !(read ? gates.read : gates.write).test(path)
+    )
+      return refuse(res);
+    if (
+      !read &&
+      /^\/api\/media\//.test(path) &&
+      !(
+        /^\/api\/media\/(?:upload-simple|upload-server|information)$/.test(
+          path,
+        ) || req.method === "DELETE"
+      )
+    )
+      return refuse(res);
+    return forward(req, res, url, true, session);
+  }
+  if (
+    !read ||
+    /^\/(?:uploads|api|_next\/image|oauth|auth|integrations\/(?:social|connect)|provider|unsubscribe)(?:\/|$)/.test(
+      path,
+    )
+  )
+    return refuse(res);
+  return forward(req, res, url, false, session);
+}
+
+http
+  .createServer(
+    { requestTimeout: 130000, headersTimeout: 15000 },
+    (req, res) => {
+      serve(req, res).catch((e) => {
+        if (res.headersSent) return res.destroy();
+        if (e instanceof RangeError) return send(res, 413);
+        console.error(
+          "Pilot request unavailable",
+          e?.cause?.code || e?.code || e?.name,
+        );
+        return send(
+          res,
+          503,
+          "Não foi possível abrir o painel. Tente novamente.",
+        );
+      });
+    },
+  )
+  .listen(8080, "0.0.0.0");

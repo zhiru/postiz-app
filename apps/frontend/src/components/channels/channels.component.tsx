@@ -508,7 +508,7 @@ const ChannelSettingsGroups: FC<{
             })
           : t(
               'rename_channel_hint',
-              'Changes the name in PostQueen only, not on the platform'
+              'Changes the channel name in Mali Posts.'
             ),
       cta: t('rename', 'Rename'),
       onClick: renameChannel,
@@ -1484,7 +1484,7 @@ export const ChannelsComponent: FC = () => {
               className="flex min-w-0 flex-1 flex-col bg-pqInner"
               role="status"
               aria-busy="true"
-              aria-label="Loading"
+              aria-label={t('loading', 'Loading')}
             >
               <div className="flex shrink-0 items-center gap-[12px] border-b border-pqLine p-[16px_18px]">
                 <Skeleton className="size-[38px] shrink-0 rounded-full" />
@@ -1655,7 +1655,7 @@ export const ChannelsComponent: FC = () => {
                       <span className="size-[5px] rounded-full bg-current" />
                       {needsAttention(current)
                         ? t('needs_reconnect', 'Needs reconnect')
-                        : t('channel_connected', 'Connected')}
+                        : t('channel_connected_status', 'Connected')}
                     </span>
                   </div>
                 </div>

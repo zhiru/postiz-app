@@ -27,6 +27,12 @@ const UNTRACKED_PATHS = [
   '/review-ask/',
   // /p/[id], a post preview anyone with the link can open
   '/p/',
+  // Private automation IDs and review links must stay outside analytics.
+  '/automacoes/',
+  '/piloto',
+  '/marca',
+  '/revisao/',
+  '/convite/',
 ];
 
 // Query parameters that carry a secret on whatever page they land: OAuth

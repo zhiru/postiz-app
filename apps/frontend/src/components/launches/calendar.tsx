@@ -365,6 +365,10 @@ export const usePostActions = (
 
   const editPost = useCallback(
     (loadPost: any, isDuplicate?: boolean) => async () => {
+      if (process.env.NEXT_PUBLIC_MALI_PILOT === 'true' && loadPost.id) {
+        window.location.assign('/piloto?post=' + encodeURIComponent(loadPost.id));
+        return;
+      }
       const post = {
         ...loadPost,
         publishDate: loadPost.actualDate || loadPost.publishDate,

@@ -1,3 +1,10 @@
+import { APP_GUARD } from '@nestjs/core';
+import { ProfileAccessGuard } from '@gitroom/nestjs-libraries/services/auth/profile-access/profile-access.guard';
+import { NeuralTalkIntegrationsController } from './routes/neuraltalk.integrations.controller';
+import { IgWebhookController } from './routes/ig-webhook.controller';
+import { AutomationsInboxController } from './routes/automations-inbox.controller';
+import { FlowsController } from './routes/flows.controller';
+import { ProfilesController } from './routes/profiles.controller';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { AuthController } from '@gitroom/backend/api/routes/auth.controller';
 import { AuthService } from '@gitroom/backend/services/auth/auth.service';
@@ -57,7 +64,23 @@ import { WalletProvider } from '@gitroom/backend/services/auth/providers/wallet.
 import { OauthProvider } from '@gitroom/backend/services/auth/providers/oauth.provider';
 import { StripeController } from '@gitroom/backend/api/routes/stripe.controller';
 
+import { PilotReviewsController } from './routes/pilot-reviews.controller';
+import { PilotReviewsService } from '@gitroom/nestjs-libraries/database/prisma/posts/pilot-reviews.service';
+import { PilotReviewsRepository } from '@gitroom/nestjs-libraries/database/prisma/posts/pilot-reviews.repository';
+
+import { StudioController, StudioGuestController, studioProviders } from './routes/studio.controller';
+
+const maliPort = process.env.MALI_COMPATIBILITY_PORT === 'true';
+const pilot = maliPort && process.env.MALI_PILOT === 'true' &&
+  process.env.MALI_AUTOMATION_SIMULATION === 'true' &&
+  process.env.MALI_NEURALTALK_SIMULATION === 'true' &&
+  !!process.env.MALI_PILOT_BATCH;
+const studio = pilot && process.env.NEXT_PUBLIC_MALI_STUDIO === 'true' &&
+  process.env.MALI_STUDIO_LOCAL === 'true';
 const authenticatedController = [
+  ...(studio ? [StudioController] : []),
+  ...(pilot ? [PilotReviewsController] : []),
+  ...(maliPort ? [ProfilesController, FlowsController, AutomationsInboxController, NeuralTalkIntegrationsController] : []),
   UsersController,
   AnalyticsController,
   IntegrationsController,
@@ -91,6 +114,7 @@ const authenticatedController = [
       ]
     : [
         RootController,
+        ...(maliPort ? [IgWebhookController] : []),
         PaymentController,
         StripeController,
         AuthController,
@@ -106,9 +130,12 @@ const authenticatedController = [
         // Deliberately outside authenticatedController: media URLs are fetched by
         // the social networks' own servers, which carry no session.
         UploadsController,
+        ...(studio ? [StudioGuestController] : []),
         ...authenticatedController,
       ],
   providers: [
+    ...(studio ? studioProviders : []),
+    ...(pilot ? [PilotReviewsRepository, PilotReviewsService] : []),
     AuthService,
     StripeService,
     PaymentService,
@@ -117,6 +144,7 @@ const authenticatedController = [
     OpenaiService,
     ExtractContentService,
     AuthMiddleware,
+    ...(maliPort ? [{ provide: APP_GUARD, useClass: ProfileAccessGuard }] : []),
     UploadWidgetAuthMiddleware,
     ClippingWidgetAuthMiddleware,
     PoliciesGuard,
@@ -135,7 +163,7 @@ const authenticatedController = [
     OauthProvider,
   ],
   get exports() {
-    return [...this.imports, ...this.providers];
+    return [...this.imports, ...this.providers.filter((provider) => typeof provider === "function")];
   },
 })
 export class ApiModule implements NestModule {

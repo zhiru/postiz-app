@@ -325,6 +325,16 @@ export interface ISocialMediaIntegration {
   ): Promise<PostResponse[]>; // Schedules a new post
 }
 
+export type SocialCommentDetails = {
+  id: string; // The platform's comment id
+  parentId?: string; // Set when the comment is itself a reply
+  content: string;
+  authorName?: string;
+  authorId?: string;
+  permalink?: string;
+  publishedAt: string; // ISO date
+};
+
 export type PostResponse = {
   id: string; // The db internal id of the post
   postId: string; // The ID of the scheduled post returned by the platform
@@ -708,4 +718,15 @@ export interface AutomationComment {
   id: string;
   postId: string;
   senderId: string;
+}
+
+export class CommentAutomationDeliveryError extends Error {
+  constructor(public readonly outcome: 'rejected' | 'unknown') {
+    super(
+      outcome === 'rejected'
+        ? 'Instagram rejected this delivery.'
+        : 'Instagram delivery result is unknown; do not retry automatically.'
+    );
+    this.name = 'CommentAutomationDeliveryError';
+  }
 }

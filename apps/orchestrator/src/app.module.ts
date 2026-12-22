@@ -1,3 +1,5 @@
+import { MaliNeuralTalkActivity } from './activities/mali-neuraltalk.activity';
+import { FlowActivity } from './activities/flow.activity';
 import { Module } from '@nestjs/common';
 import { PostActivity } from '@gitroom/orchestrator/activities/post.activity';
 import { getTemporalModule } from '@gitroom/nestjs-libraries/temporal/temporal.module';
@@ -25,7 +27,11 @@ import { StoredTokenExchange } from '@gitroom/orchestrator/stored.token.exchange
 // here instead, carries no activity methods, so the worker never registered
 // `autoPost` and every autopost run failed at its first activity. A class must
 // be in this list, not only in providers, for the worker to register it.
+const maliActivities = process.env.MALI_COMPATIBILITY_PORT === 'true'
+  ? [FlowActivity, MaliNeuralTalkActivity]
+  : [];
 const activities = [
+  ...maliActivities,
   PostActivity,
   AutopostActivity,
   EmailActivity,

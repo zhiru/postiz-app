@@ -876,4 +876,13 @@ export class OrganizationRepository {
       },
     });
   }
+
+  async getShareProviderCredentials(orgId: string) {
+    const org = await this._organization.model.organization.findUnique({
+      where: { id: orgId },
+      select: { shareProviderCredentialsWithProfiles: true },
+    });
+    // Fail-open para o padrao ligado se a org sumir (nunca deveria aqui).
+    return org?.shareProviderCredentialsWithProfiles ?? true;
+  }
 }

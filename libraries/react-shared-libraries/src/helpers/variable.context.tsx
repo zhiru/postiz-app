@@ -2,6 +2,8 @@
 
 import { createContext, FC, ReactNode, useContext, useEffect } from 'react';
 interface VariableContextInterface {
+  maliCompatibility?: boolean;
+  neuralTalkSimulation?: boolean;
   stripeClient: string;
   billingEnabled: boolean;
   /** OpenAI key present — CopilotKit and CopilotTextarea are safe to mount. */
@@ -136,6 +138,8 @@ interface VariableContextInterface {
   dataFastWebsiteId?: string;
 }
 const VariableContext = createContext({
+  maliCompatibility: undefined as boolean | undefined,
+  neuralTalkSimulation: undefined as boolean | undefined,
   stripeClient: '',
   billingEnabled: false,
   aiEnabled: false,

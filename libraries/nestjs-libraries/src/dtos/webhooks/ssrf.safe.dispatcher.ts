@@ -111,3 +111,13 @@ export function getSsrfSafeDispatcher(): Agent | undefined {
 export function getSsrfSafeAxios(): AxiosInstance {
   return process.env.DISABLE_SSRF_PROTECTION === 'true' ? axios : ssrfSafeAxios;
 }
+
+// NeuralTalk credentials always require a public HTTPS destination, including
+// installations that permit private addresses for other integrations.
+export function ssrfSafeFetch(
+  input: Parameters<typeof fetch>[0],
+  init: RequestInit & { duplex?: 'half' } = {}
+): Promise<Response> {
+  const options = { ...init, dispatcher: ssrfSafeDispatcher };
+  return fetch(input, options);
+}

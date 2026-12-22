@@ -49,6 +49,7 @@ async function start() {
         'Authorization',
         'auth',
         'showorg',
+        'showprofile',
         'impersonate',
         'x-copilotkit-runtime-client-gql-version',
       ],
@@ -96,6 +97,12 @@ async function start() {
     json({ limit: '50mb' })(req, res, next);
   });
 
+  // Nest detects jsonParser by name. Wrap the larger document parser to
+  // keep the default JSON parser active for login and every other endpoint.
+  if (process.env.MALI_STUDIO_LOCAL === 'true') {
+    const documentBody = json({ limit: '2mb' });
+    app.use('/studio/brand', (req: any, res: any, next: any) => documentBody(req, res, next));
+  }
   app.use('/public/automations', automationsRawBody);
 
   app.use(cookieParser());

@@ -90,6 +90,20 @@ const models: Model[] = [
 const modelNames = new Set(models.map((model) => model.name));
 
 describe('Mode and legal hold', () => {
+  it('refuses to run a partial account purge on the isolated Mali port', () => {
+    for (const key of ['MALI_COMPATIBILITY_PORT', 'MALI_PILOT']) {
+      const original = process.env[key];
+      try {
+        process.env[key] = 'true';
+        assert.equal(accountPurgeMode('off'), 'off');
+        assert.throws(() => accountPurgeMode('on'), /Mali evaluation/);
+        assert.throws(() => accountPurgeMode('dry-run'), /Mali evaluation/);
+      } finally {
+        if (original == null) delete process.env[key];
+        else process.env[key] = original;
+      }
+    }
+  });
   it('is off unless set to dry-run or on', () => {
     assert.equal(accountPurgeMode(undefined), 'off');
     assert.equal(accountPurgeMode(''), 'off');

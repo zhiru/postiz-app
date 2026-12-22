@@ -68,25 +68,22 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   metadataBase: metadataBaseUrl(),
   title: {
-    default: 'PostQueen',
-    template: '%s · PostQueen',
+    default: process.env.NEXT_PUBLIC_MALI_STUDIO==='true' ? 'PostQueen · Homologação' : 'Mali Posts',
+    template: process.env.NEXT_PUBLIC_MALI_STUDIO==='true' ? '%s · PostQueen' : '%s · Mali Posts',
   },
   description:
     'Schedule and generate posts with AI across 30+ social and chat channels.',
-  // `?v=2` since the crown-bubble mark (2026-10-19): these paths are fixed and
-  // unhashed, so browsers that cached the old crown would keep showing it.
   icons: {
     icon: [
-      { url: '/logo.svg?v=2', type: 'image/svg+xml' },
-      { url: '/favicon.ico?v=2', sizes: 'any' },
-      { url: '/favicon.png?v=2', type: 'image/png', sizes: '48x48' },
+      { url: '/favicon.ico?v=mali', sizes: 'any' },
+      { url: '/branding/mali-icon.svg', type: 'image/svg+xml', sizes: 'any' },
     ],
     apple: [
-      { url: '/apple-touch-icon.png?v=2', sizes: '180x180', type: 'image/png' },
+      { url: '/branding/mali-apple-touch-icon.png', sizes: '192x192', type: 'image/png' },
     ],
   },
   openGraph: {
-    siteName: 'PostQueen',
+    siteName: 'Mali Posts',
     type: 'website',
     images: [AUTH_OG_IMAGE],
   },
@@ -104,7 +101,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const language = cookieStore.get(cookieName)?.value || fallbackLng;
   const mode = resolveTheme(cookieStore.get(THEME_COOKIE)?.value);
   return (
-    <html>
+    <html lang={language}>
       <head>
         <meta property="fb:app_id" content={FACEBOOK_OG_APP_ID} />
       </head>
@@ -128,6 +125,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           stripeClient={process.env.STRIPE_PUBLISHABLE_KEY!}
           onboardingVideoUrl={process.env.ONBOARDING_VIDEO_URL || ''}
           repositoryUrl={process.env.REPOSITORY_URL || ''}
+          maliCompatibility={process.env.MALI_COMPATIBILITY_PORT === 'true'}
+          neuralTalkSimulation={process.env.MALI_NEURALTALK_SIMULATION === 'true'}
           billingEnabled={isBillingEnabled()}
           aiEnabled={isAiEnabled()}
           clippingEnabled={isClippingEnabled()}

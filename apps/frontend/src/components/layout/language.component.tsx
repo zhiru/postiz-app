@@ -33,6 +33,7 @@ const LANGUAGE_AUTONYMS: Record<string, string> = {
   fr: 'Français',
   es: 'Español',
   pt: 'Português',
+  'pt-BR': 'Português (Brasil)',
   de: 'Deutsch',
   it: 'Italiano',
   ja: '日本語',
@@ -123,6 +124,7 @@ export const ChangeLanguageComponent = ({
   const handleLanguageChange = (language: string) => {
     // kept for a year, as the other preferences are
     setCookie(language, { days: 365 });
+    document.documentElement.lang = language;
     i18next.changeLanguage(language);
     modals.closeCurrent();
     const rtlLanguages = ['he', 'ar'];

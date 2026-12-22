@@ -135,6 +135,7 @@ export class IntegrationService implements OnModuleInit {
    * never waits on it; a failure is logged and the next boot tries again.
    */
   onModuleInit() {
+    if (process.env.MALI_COMPATIBILITY_PORT === 'true') return;
     const encrypt = isIntegrationTokenEncryptionEnabled();
     this._integrationRepository
       .syncStoredTokenEncryption(encrypt)
@@ -803,10 +804,11 @@ export class IntegrationService implements OnModuleInit {
    * the agent's list its settings, autopost and drafts publish through it), so
    * one such row used to take the whole Channels page down with a 500.
    */
-  async getIntegrationsList(org: string) {
+  async getIntegrationsList(org: string, profileId?: string) {
     const registered = this._integrationManager.getAllowedSocialsIntegrations();
-    return (await this._integrationRepository.getIntegrationsList(org)).filter(
-      (p) => registered.includes(p.providerIdentifier)
+    return (await this._integrationRepository.getIntegrationsList(org, profileId)).filter(
+      (p) => registered.includes(p.providerIdentifier) ||
+        (!!profileId && p.providerIdentifier === 'neuraltalk')
     );
   }
 
@@ -3141,5 +3143,13 @@ export class IntegrationService implements OnModuleInit {
         ];
       }, [] as number[])
     );
+  }
+
+  saveNeuralTalkChannel(data: Parameters<IntegrationRepository['saveNeuralTalkChannel']>[0]) {
+    return this._integrationRepository.saveNeuralTalkChannel(data);
+  }
+
+  getIntegrationsByInternalId(internalId: string) {
+    return this._integrationRepository.getIntegrationsByInternalId(internalId);
   }
 }

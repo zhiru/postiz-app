@@ -21,6 +21,7 @@ import {
   useMenuFilter,
   useMenuItem,
 } from '@gitroom/frontend/components/layout/top.menu';
+import { MaliNavigation } from '@gitroom/frontend/components/mali/mali-profiles';
 import { OrganizationSelector } from '@gitroom/frontend/components/layout/organization.selector';
 import { GettingStarted } from '@gitroom/frontend/components/onboarding/getting.started';
 import { tierLabel } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/pricing';
@@ -263,6 +264,8 @@ export const Rail: FC<RailProps> = ({
           </>
         )}
 
+        <MaliNavigation collapsed={rc} />
+
         {/* The design's most prominent rail item, and the entry point to
             everything in Connections — MCP, the agents, the API, the chat
             bridge. It deep-links to the Settings tab rather than owning a
@@ -271,7 +274,7 @@ export const Rail: FC<RailProps> = ({
           href="/connections"
           data-sb-connect="1"
           data-tour="connect-pq"
-          title={t('connect_postqueen', 'Connect PostQueen')}
+          title={t('connections', 'Connections')}
           className={clsx(
             'mt-[12px] flex h-[36px] shrink-0 items-center gap-[10px] rounded-pqSm bg-pqBrand px-[9px] text-[13px] font-[600] text-pqOnBrand shadow-[inset_0_0_0_1px_rgba(255,255,255,.12)] transition-colors hover:bg-pqBrandHover',
             rc ? 'justify-center' : 'justify-start'
@@ -294,7 +297,7 @@ export const Rail: FC<RailProps> = ({
             />
           </svg>
           <span data-sbl="1" className="truncate">
-            {t('connect_postqueen', 'Connect PostQueen')}
+            {t('connections', 'Connections')}
           </span>
         </Link>
 

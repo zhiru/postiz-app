@@ -79,6 +79,25 @@ model Organization {
   @@index([paymentId])
   @@index([deletedAt])
   @@index([purgedAt])
+
+  socialComments                       SocialComments[]
+  autoReplyComments                    Boolean                @default(false)
+  integrationAnalytics                 IntegrationAnalytics[]
+  profilesBootstrappedAt               DateTime?
+  lateApiKey                           String?
+  shareLateWithProfiles                Boolean                @default(false)
+  zernioApiKey                         String?
+  shareZernioWithProfiles              Boolean                @default(false)
+  shareProviderCredentialsWithProfiles Boolean                @default(true)
+  language                             String?
+  profiles                             Profile[]
+  providerCredentials                  ProviderCredential[]
+  aiCredentials                        AiProviderCredential[]
+  flows                                Flow[]
+  reviewLinks                          ReviewLink[]
+  repostRules                          RepostRule[]
+  unmatchedComments                    UnmatchedComment[]
+  ignoredMedias                        IgnoredMedia[]
 }
 
 model Tags {
@@ -94,6 +113,10 @@ model Tags {
 
   @@index([orgId])
   @@index([deletedAt])
+
+  profileId    String?
+  profile      Profile?     @relation(fields: [profileId], references: [id])
+  @@index([profileId])
 }
 
 model TagsPosts {
@@ -195,6 +218,11 @@ model User {
   @@index([pictureId])
   @@index([deletedAt])
   @@index([purgedAt])
+
+  profileMembers        ProfileMember[]
+  reviewLinksCreated    ReviewLink[]         @relation("reviewLinkCreatedBy")
+  boundAliases          FlowMediaAlias[]
+  ignoredMedias         IgnoredMedia[]
 }
 
 /// Login identities attached to a User. Session JWT still keys off User.id.
@@ -372,6 +400,15 @@ model Media {
   // all-visible. With organizationId only, both read every file of the
   // organization from the table.
   @@index([organizationId, createdAt, deletedAt, status])
+
+  originalPath       String?
+  metadata           Json?
+  profileId          String?
+  profile            Profile?            @relation(fields: [profileId], references: [id])
+  @@index([name])
+  @@index([organizationId])
+  @@index([type])
+  @@index([profileId])
 }
 
 model SocialMediaAgency {
@@ -436,6 +473,10 @@ model Credits {
   @@unique([organizationId, idempotencyKey])
   @@index([organizationId])
   @@index([createdAt])
+
+  profileId      String?
+  profile        Profile?     @relation(fields: [profileId], references: [id])
+  @@index([profileId])
 }
 
 /// Credits added to an organization's balance: a plan period, a trial, a
@@ -645,6 +686,26 @@ model Integration {
   @@index([inBetweenSteps])
   @@index([refreshNeeded])
   @@index([disabled])
+
+  postsSyncCursor        String?
+  postsSyncCompletedAt   DateTime?
+  postsSyncLastSuccessAt DateTime?
+  postsSyncLastError     String?
+  postsSyncRunningSince  DateTime?
+  analytics              IntegrationAnalytics[]
+  socialComments         SocialComments[]
+  refreshError           String?
+  refreshErrorAt         DateTime?
+  profileId              String?
+  tokenEncrypted         Boolean                 @default(false)
+  clientProfile          Profile?                @relation(fields: [profileId], references: [id])
+  flows                  Flow[]
+  repostRulesAsSource    RepostRule[]            @relation("RepostRuleSource")
+  repostRuleDestinations RepostRuleDestination[] @relation("RepostRuleDestination")
+  flowMediaAliases       FlowMediaAlias[]
+  unmatchedComments      UnmatchedComment[]
+  ignoredMedias          IgnoredMedia[]
+  @@index([profileId])
 }
 
 model Signatures {
@@ -660,6 +721,10 @@ model Signatures {
   @@index([createdAt])
   @@index([organizationId])
   @@index([deletedAt])
+
+  profileId      String?
+  profile        Profile?     @relation(fields: [profileId], references: [id])
+  @@index([profileId])
 }
 
 model Comments {
@@ -690,9 +755,29 @@ model Comments {
   @@index([parentId])
   @@index([resolvedAt])
   @@index([deletedAt])
+
+  /// Mali pilot only. The decision refers to this exact saved draft.
+  reviewVersion  String?
+  reviewSequence Int?
+  reviewEdition  Int?
+  reviewTarget   String?
+  simulatedFor   DateTime?
+  @@unique([postId, reviewSequence])
+
+  reviewLinkId   String?
+  guestName      String?
+  guestEmail     String?
+  guestIp        String?
+  guestUserAgent String?
+  kind           CommentKind  @default(COMMENT)
+  reviewLink     ReviewLink?  @relation(fields: [reviewLinkId], references: [id])
+  @@index([reviewLinkId])
+  @@index([kind])
 }
 
 model Post {
+  remoteDeletedAt DateTime?
+  maliMetricSnapshots MaliPostMetricSnapshot[] @relation("LegacyMaliMetrics")
   id                         String                    @id @default(cuid())
   state                      State                     @default(QUEUE)
   publishDate                DateTime
@@ -763,6 +848,25 @@ model Post {
   @@index([releaseURL])
   @@index([releaseId])
   @@index([integrationId])
+
+  externalId                 String?
+  importedFromPlatform       Boolean                   @default(false)
+  platformHistoryCovered     Boolean                   @default(false)
+  recurringSourceId          String?
+  recurringSlotDate          DateTime?
+  recurringSource            Post?                     @relation("RecurringSnapshots", fields: [recurringSourceId], references: [id], onDelete: SetNull)
+  recurringSnapshots         Post[]                    @relation("RecurringSnapshots")
+  socialComments             SocialComments[]
+  profileId                  String?
+  profile                    Profile?                  @relation("profilePosts", fields: [profileId], references: [id])
+  reviewLinks                ReviewLink[]
+  @@index([deletedAt])
+  @@index([approvedSubmitForOrder])
+  @@index([creationMethod])
+  @@index([updatedAt])
+  @@unique([integrationId, externalId])
+  @@index([recurringSourceId, recurringSlotDate])
+  @@index([profileId])
 }
 
 /// Latest lifetime totals for a published post, captured once per UTC day.
@@ -790,6 +894,36 @@ model PostMetricSnapshot {
   @@index([organizationId, capturedAt])
   @@index([integrationId])
   @@index([postId])
+
+  profileId      String?
+  @@index([organizationId, profileId, capturedAt])
+  @@index([postId, capturedAt])
+  @@map("PostQueenDailyPostMetric")
+}
+
+model MaliPostMetricSnapshot {
+  id             String   @id @default(cuid())
+  organizationId String
+  profileId      String?
+  integrationId  String
+  postId         String?
+  remoteId       String
+  scopeKey       String
+  capturedHour   DateTime
+  capturedAt     DateTime @default(now())
+  source         String
+  status         String
+  period         String   @default("unknown")
+  metrics        Json
+  retryAt        DateTime?
+  failures       Int      @default(0)
+  post           Post?    @relation("LegacyMaliMetrics", fields: [postId], references: [id], onDelete: SetNull)
+
+  @@unique([scopeKey, integrationId, remoteId, capturedHour, source, status])
+  @@index([organizationId, profileId, capturedAt])
+  @@index([postId, capturedAt])
+  @@index([integrationId, remoteId])
+  @@map("PostMetricSnapshot")
 }
 
 model Notifications {
@@ -805,6 +939,13 @@ model Notifications {
   @@index([createdAt])
   @@index([organizationId])
   @@index([organizationId, createdAt, deletedAt])
+
+  dedupeKey      String? @unique
+  contentKey     String?
+  contentParams  Json?
+  profileId      String?
+  @@index([deletedAt])
+  @@index([profileId])
 }
 
 model MessagesGroup {
@@ -1033,6 +1174,13 @@ model Webhooks {
 
   @@index([organizationId])
   @@index([deletedAt])
+
+  secret         String?
+  events         String[]               @default([])
+  deliveries     WebhookDeliveries[]
+  profileId      String?
+  profile        Profile?               @relation(fields: [profileId], references: [id])
+  @@index([profileId])
 }
 
 model AutoPost {
@@ -1061,6 +1209,10 @@ model AutoPost {
   organization    Organization @relation(fields: [organizationId], references: [id])
 
   @@index([deletedAt])
+
+  profileId       String?
+  profile         Profile?     @relation(fields: [profileId], references: [id])
+  @@index([profileId])
 }
 
 model Sets {
@@ -1073,6 +1225,10 @@ model Sets {
   organization   Organization @relation(fields: [organizationId], references: [id])
 
   @@index([organizationId])
+
+  profileId      String?
+  profile        Profile?     @relation(fields: [profileId], references: [id])
+  @@index([profileId])
 }
 
 model ThirdParty {
@@ -1348,6 +1504,8 @@ model OAuthApp {
   @@index([organizationId])
   @@index([deletedAt])
   @@index([dynamic])
+
+  selfHostedAuthorizations OAuthSelfHostedAuthorization[]
 }
 
 model OAuthAuthorization {
@@ -2231,4 +2389,739 @@ enum AnnouncementColor {
 enum OtpPurpose {
   LOGIN
   REGISTER
+}
+
+// Persisted Mali Posts records retained for the compatibility port.
+
+model IntegrationAnalytics {
+  id             String       @id @default(cuid())
+  organizationId String
+  integrationId  String
+  date           DateTime     @db.Date
+  metric         String
+  value          Float
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  integration    Integration  @relation(fields: [integrationId], references: [id])
+  organization   Organization @relation(fields: [organizationId], references: [id])
+
+  @@unique([integrationId, date, metric])
+  @@index([organizationId, date])
+  @@index([integrationId])
+  @@index([date])
+}
+
+model SocialComments {
+  id                String              @id @default(uuid())
+  organizationId    String
+  integrationId     String
+  postId            String?
+  providerCommentId String
+  parentCommentId   String?
+  content           String
+  authorName        String?
+  authorId          String?
+  permalink         String?
+  publishedAt       DateTime
+  status            SocialCommentStatus @default(RECEIVED)
+  suggestedReply    String?
+  reply             String?
+  repliedAt         DateTime?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  organization      Organization        @relation(fields: [organizationId], references: [id])
+  integration       Integration         @relation(fields: [integrationId], references: [id])
+  post              Post?               @relation(fields: [postId], references: [id])
+
+  @@unique([integrationId, providerCommentId])
+  @@index([organizationId, status])
+  @@index([organizationId, publishedAt])
+}
+
+enum SocialCommentStatus {
+  RECEIVED
+  PENDING_APPROVAL
+  REPLIED
+  IGNORED
+}
+
+model WebhookDeliveries {
+  id         String   @id @default(uuid())
+  webhookId  String
+  event      String
+  url        String
+  success    Boolean
+  statusCode Int?
+  attempts   Int      @default(1)
+  error      String?
+  createdAt  DateTime @default(now())
+  webhook    Webhooks @relation(fields: [webhookId], references: [id])
+
+  @@index([webhookId, createdAt])
+}
+
+model OAuthSelfHostedAuthorization {
+  id                  String    @id @default(uuid())
+  oauthAppId          String
+  mcpUrl              String
+  apiKey              String
+  email               String?
+  accessToken         String?
+  authorizationCode   String?
+  codeExpiresAt       DateTime?
+  codeChallenge       String?
+  codeChallengeMethod String?
+  redirectUri         String?
+  revokedAt           DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  oauthApp            OAuthApp  @relation(fields: [oauthAppId], references: [id])
+
+  @@index([accessToken])
+  @@index([authorizationCode])
+  @@index([oauthAppId])
+}
+
+model InstanceCredential {
+  key       String   @id
+  value     String
+  updatedBy String?
+  updatedAt DateTime @updatedAt
+}
+
+enum CommentKind {
+  COMMENT
+  APPROVAL
+  CHANGE_REQUEST
+}
+
+model ReviewLink {
+  studioVersion String?
+  studioProfileId String?
+  id             String       @id @default(uuid())
+  postId         String
+  organizationId String
+  tokenHash      String       @unique
+  allowComment   Boolean      @default(true)
+  allowApprove   Boolean      @default(true)
+  expiresAt      DateTime?
+  revokedAt      DateTime?
+  createdById    String
+  lastUsedAt     DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  post           Post         @relation(fields: [postId], references: [id])
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  createdBy      User         @relation("reviewLinkCreatedBy", fields: [createdById], references: [id])
+  comments       Comments[]
+
+  @@index([postId])
+  @@index([organizationId])
+  @@index([revokedAt])
+  @@index([expiresAt])
+}
+
+model ProviderCredential {
+  id             String       @id @default(cuid())
+  organizationId String
+  profileId      String?
+  provider       String
+  encryptedData  String       @db.Text
+  keyVersion     Int          @default(1)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  profile        Profile?     @relation(fields: [profileId], references: [id])
+
+  @@unique([organizationId, profileId, provider])
+  @@index([organizationId])
+  @@index([profileId])
+}
+
+enum AiScope {
+  WORKSPACE
+  PROFILE
+}
+
+enum AiKind {
+  TEXT
+  IMAGE
+  VIDEO
+  WEB_SEARCH
+}
+
+model AiProviderCredential {
+  id             String    @id @default(cuid())
+  organizationId String
+  profileId      String?
+  scope          AiScope
+  kind           AiKind
+  provider       String
+  model          String?
+  fallbackModel  String?
+  options        Json?
+  encryptedData  String    @db.Text
+  shareDefault   Boolean   @default(true)
+  keyVersion     Int       @default(1)
+  lastUsedAt     DateTime?
+  lastTestStatus String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  profile      Profile?     @relation(fields: [profileId], references: [id])
+
+  @@unique([organizationId, profileId, scope, kind])
+  @@index([organizationId, kind])
+  @@index([profileId])
+}
+
+enum ProfileRole {
+  OWNER
+  MANAGER
+  EDITOR
+  VIEWER
+}
+
+model Profile {
+  autoReplyEnabled Boolean @default(false)
+  autoReplyTemplate String?
+  studioInvites StudioInvite[]
+  id             String              @id @default(uuid())
+  name           String
+  slug           String
+  description    String?
+  avatarUrl      String?
+  organizationId String
+  isDefault      Boolean             @default(false)
+  lateApiKey     String?
+  zernioApiKey   String?
+  apiKey         String?
+  shortlink      ShortLinkPreference @default(ASK)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  deletedAt      DateTime?
+
+  organization       Organization               @relation(fields: [organizationId], references: [id])
+  members            ProfileMember[]
+  integrations       Integration[]
+  posts              Post[]                     @relation("profilePosts")
+  media              Media[]
+  tags               Tags[]
+  signatures         Signatures[]
+  credentials        ProviderCredential[]
+  aiCredentials      AiProviderCredential[]
+  webhooks           Webhooks[]
+  autoPosts          AutoPost[]
+  sets               Sets[]
+  credits            Credits[]
+  aiImageCredits     Int?
+  aiVideoCredits     Int?
+  persona            ProfilePersona?
+  knowledgeDocuments ProfileKnowledgeDocument[]
+  flows              Flow[]
+  repostRules        RepostRule[]
+
+  @@unique([organizationId, slug, deletedAt])
+  @@index([organizationId])
+  @@index([isDefault])
+  @@index([apiKey])
+}
+
+enum KnowledgeDocumentStatus {
+  PROCESSING
+  READY
+  FAILED
+}
+
+model ProfileKnowledgeDocument {
+  localText String? @db.Text
+  id           String                  @id @default(uuid())
+  profileId    String
+  filename     String
+  mimeType     String
+  sizeBytes    Int
+  status       KnowledgeDocumentStatus @default(PROCESSING)
+  chunkCount   Int                     @default(0)
+  errorMessage String?
+  createdAt    DateTime                @default(now())
+  updatedAt    DateTime                @updatedAt
+
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId])
+  @@index([status])
+}
+
+model ProfilePersona {
+  id                  String   @id @default(uuid())
+  profileId           String   @unique
+  brandDescription    String?
+  toneOfVoice         String?
+  writingInstructions String?
+  preferredCtas       String[] @default([])
+  contentRestrictions String?
+  imageStyle          String?
+  targetAudience      String?
+  examplePosts        String[] @default([])
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId])
+}
+
+model ProfileMember {
+  id        String      @id @default(uuid())
+  profileId String
+  userId    String
+  role      ProfileRole @default(EDITOR)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  profile Profile @relation(fields: [profileId], references: [id])
+  user    User    @relation(fields: [userId], references: [id])
+
+  @@unique([profileId, userId])
+  @@index([userId])
+}
+
+enum FlowStatus {
+  DRAFT
+  ACTIVE
+  PAUSED
+  ARCHIVED
+}
+
+enum FlowNodeType {
+  TRIGGER
+  CONDITION
+  REPLY_COMMENT
+  SEND_DM
+  DELAY
+}
+
+enum FlowExecutionStatus {
+  RUNNING
+  WAITING_POSTBACK
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum PendingPostbackStatus {
+  PENDING
+  CONSUMED
+  EXPIRED
+  ABANDONED
+}
+
+model Flow {
+  id             String     @id @default(uuid())
+  organizationId String
+  profileId      String?
+  integrationId  String
+  name           String
+  description    String?
+  status         FlowStatus @default(DRAFT)
+  triggerPostIds String?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+  deletedAt      DateTime?
+
+  organization           Organization       @relation(fields: [organizationId], references: [id])
+  profile                Profile?           @relation(fields: [profileId], references: [id])
+  integration            Integration        @relation(fields: [integrationId], references: [id])
+  nodes                  FlowNode[]
+  edges                  FlowEdge[]
+  executions             FlowExecution[]
+  pendingPostbacks       PendingPostback[]
+  mediaAliases           FlowMediaAlias[]
+  boundUnmatchedComments UnmatchedComment[] @relation("BoundFlow")
+
+  @@index([organizationId])
+  @@index([profileId])
+  @@index([integrationId])
+  @@index([status])
+  @@index([deletedAt])
+}
+
+model FlowNode {
+  id        String       @id @default(uuid())
+  flowId    String
+  type      FlowNodeType
+  label     String?
+  data      String       @default("{}")
+  positionX Float        @default(0)
+  positionY Float        @default(0)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  flow        Flow       @relation(fields: [flowId], references: [id], onDelete: Cascade)
+  sourceEdges FlowEdge[] @relation("sourceNode")
+  targetEdges FlowEdge[] @relation("targetNode")
+
+  @@index([flowId])
+  @@index([type])
+}
+
+model FlowEdge {
+  id           String   @id @default(uuid())
+  flowId       String
+  sourceNodeId String
+  targetNodeId String
+  sourceHandle String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  flow       Flow     @relation(fields: [flowId], references: [id], onDelete: Cascade)
+  sourceNode FlowNode @relation("sourceNode", fields: [sourceNodeId], references: [id], onDelete: Cascade)
+  targetNode FlowNode @relation("targetNode", fields: [targetNodeId], references: [id], onDelete: Cascade)
+
+  @@unique([flowId, sourceNodeId, targetNodeId, sourceHandle])
+  @@index([flowId])
+  @@index([sourceNodeId])
+  @@index([targetNodeId])
+}
+
+model FlowExecution {
+  id                 String              @id @default(uuid())
+  flowId             String
+  temporalWorkflowId String?
+  triggerType        String?
+  igCommentId        String?
+  igCommenterId      String
+  igCommenterName    String?
+  igMediaId          String
+  igThreadId         String?
+  igMessageId        String?
+  commentText        String
+  status             FlowExecutionStatus @default(RUNNING)
+  currentNodeId      String?
+  error              String?
+  executionLog       String?
+  startedAt          DateTime            @default(now())
+  completedAt        DateTime?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  flow             Flow              @relation(fields: [flowId], references: [id])
+  pendingPostbacks PendingPostback[]
+
+  @@unique([flowId, igCommentId])
+  @@unique([flowId, igMessageId])
+  @@index([flowId])
+  @@index([status])
+  @@index([igCommenterId])
+  @@index([igMediaId])
+  @@index([igMessageId])
+  @@index([triggerType])
+  @@index([createdAt])
+}
+
+model PendingPostback {
+  id          String @id @default(uuid())
+  payload     String @unique
+  payloadHmac String
+
+  flowId            String
+  originExecutionId String
+  integrationId     String
+  organizationId    String
+
+  igSenderId      String
+  igCommenterName String?
+  igMediaId       String?
+  igCommentId     String?
+
+  kind         String @default("initial")
+  attemptCount Int    @default(0)
+  maxAttempts  Int    @default(3)
+
+  consumedMetaMid String?               @unique
+  status          PendingPostbackStatus @default(PENDING)
+
+  // Snapshots imutaveis capturados no momento da criacao.
+  // O flow pode ser editado dentro das 24h de janela da Meta.
+  snapshotFinalDm          String?
+  snapshotFinalBtnText     String?
+  snapshotFinalBtnUrl      String?
+  snapshotGateDm           String?
+  snapshotAlreadyBtnText   String?
+  snapshotExhaustedMessage String?
+  openingDmMessage         String?
+  openingDmButtonText      String?
+
+  createdAt  DateTime  @default(now())
+  expiresAt  DateTime
+  consumedAt DateTime?
+
+  flow      Flow          @relation(fields: [flowId], references: [id], onDelete: Cascade)
+  execution FlowExecution @relation(fields: [originExecutionId], references: [id], onDelete: Cascade)
+
+  @@index([flowId])
+  @@index([originExecutionId])
+  @@index([expiresAt])
+  @@index([status])
+  @@index([igSenderId])
+}
+
+enum AliasSource {
+  MANUAL // user colou ID no campo "IDs de Anuncios" do trigger
+  WEBHOOK_INBOX // user vinculou um UnmatchedComment a um flow no Inbox
+}
+
+enum UnmatchedStatus {
+  PENDING // visivel no Inbox aguardando acao do user
+  BOUND // user vinculou a um flow (criou FlowMediaAlias)
+  IGNORED // user ignorou — IgnoredMedia tambem criado
+}
+
+model FlowMediaAlias {
+  id            String      @id @default(uuid())
+  flowId        String
+  integrationId String // desnormalizado: hot path do matcher
+  aliasMediaId  String // media ID que sera matchada no webhook
+  source        AliasSource @default(MANUAL)
+  note          String?
+  boundBy       String? // userId
+  boundAt       DateTime    @default(now())
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  flow        Flow        @relation(fields: [flowId], references: [id], onDelete: Cascade)
+  integration Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+  user        User?       @relation(fields: [boundBy], references: [id], onDelete: SetNull)
+
+  @@unique([flowId, aliasMediaId])
+  @@index([integrationId, aliasMediaId])
+  @@index([flowId])
+  @@index([aliasMediaId])
+}
+
+model UnmatchedComment {
+  id             String @id @default(uuid())
+  integrationId  String
+  organizationId String
+
+  igMediaId       String
+  igCommentId     String
+  igCommenterId   String
+  igCommenterName String?
+  commentText     String  @db.Text
+
+  status UnmatchedStatus @default(PENDING)
+
+  // Metadata enriquecida via workflow Temporal (lazy, nullable)
+  permalink       String?
+  caption         String?   @db.Text
+  thumbnailUrl    String?
+  mediaType       String?
+  isAd            Boolean? // boost_eligibility_info.eligible_to_boost === false
+  enrichedAt      DateTime?
+  enrichmentError String?
+
+  // Audit
+  boundFlowId String?
+  boundAt     DateTime?
+  ignoredAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  integration  Integration  @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  boundFlow    Flow?        @relation("BoundFlow", fields: [boundFlowId], references: [id], onDelete: SetNull)
+
+  @@unique([integrationId, igCommentId])
+  @@index([integrationId, status, createdAt])
+  @@index([organizationId])
+  @@index([igMediaId])
+  @@index([createdAt])
+}
+
+model IgnoredMedia {
+  id             String   @id @default(uuid())
+  integrationId  String
+  organizationId String
+  igMediaId      String
+  reason         String?
+  ignoredBy      String?
+  ignoredAt      DateTime @default(now())
+
+  integration  Integration  @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User?        @relation(fields: [ignoredBy], references: [id], onDelete: SetNull)
+
+  @@unique([integrationId, igMediaId])
+}
+
+enum RepostSourceType {
+  INSTAGRAM_STORY
+  INSTAGRAM_POST
+  // V3: TIKTOK_FEED, YOUTUBE_SHORT (quando implementar fetching destas origens)
+}
+
+enum RepostDestinationFormat {
+  INSTAGRAM_POST
+  INSTAGRAM_STORY
+  FACEBOOK_REEL
+  FACEBOOK_STORY
+  TIKTOK_FEED
+  YOUTUBE_SHORT
+  LINKEDIN_POST
+  X_POST
+  THREADS_POST
+  PINTEREST_PIN
+}
+
+enum RepostLogStatus {
+  PENDING
+  DOWNLOADED
+  PUBLISHED
+  PARTIAL
+  SKIPPED
+  FAILED
+}
+
+model RepostRule {
+  id                        String           @id @default(uuid())
+  organizationId            String
+  profileId                 String
+  name                      String
+  enabled                   Boolean          @default(true)
+  sourceIntegrationId       String
+  sourceType                RepostSourceType @default(INSTAGRAM_STORY)
+  // Mantido como shadow pelo periodo de migracao — o novo RepostRuleDestination
+  // eh a fonte da verdade. Sera removido em deploy posterior.
+  destinationIntegrationIds String[]         @default([])
+  intervalMinutes           Int              @default(15)
+  filterIncludeVideos       Boolean          @default(true)
+  filterIncludeImages       Boolean          @default(false)
+  filterMaxDurationSeconds  Int?
+  filterHashtag             String?
+  captionTemplate           String?
+  lastSourceItemId          String?
+  lastRunAt                 DateTime?
+  createdAt                 DateTime         @default(now())
+  updatedAt                 DateTime         @updatedAt
+  deletedAt                 DateTime?
+
+  organization      Organization            @relation(fields: [organizationId], references: [id])
+  profile           Profile                 @relation(fields: [profileId], references: [id])
+  sourceIntegration Integration             @relation("RepostRuleSource", fields: [sourceIntegrationId], references: [id])
+  logs              RepostLog[]
+  destinations      RepostRuleDestination[]
+
+  @@index([organizationId, profileId])
+  @@index([sourceIntegrationId])
+  @@index([enabled])
+  @@index([deletedAt])
+}
+
+model RepostRuleDestination {
+  id            String                  @id @default(uuid())
+  ruleId        String
+  integrationId String
+  format        RepostDestinationFormat
+  createdAt     DateTime                @default(now())
+
+  rule        RepostRule  @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  integration Integration @relation("RepostRuleDestination", fields: [integrationId], references: [id])
+
+  @@unique([ruleId, integrationId, format])
+  @@index([ruleId])
+  @@index([integrationId])
+}
+
+model RepostLog {
+  id               String          @id @default(uuid())
+  ruleId           String
+  sourceItemId     String
+  mediaType        String
+  mediaUrlOriginal String
+  storedMediaId    String?
+  status           RepostLogStatus @default(PENDING)
+  skippedReason    String?
+  errorMessage     String?
+  publishedPosts   Json?
+  discoveredAt     DateTime        @default(now())
+  processedAt      DateTime?
+
+  rule RepostRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+
+  @@unique([ruleId, sourceItemId])
+  @@index([ruleId, status])
+}
+
+enum StatusEventType {
+  CHANNEL_DISCONNECT
+  POST_FAILED
+  AUTOMATION_FAILED
+}
+
+enum StatusEventSeverity {
+  CRITICAL
+  WARNING
+}
+
+model StatusEvent {
+  resolvedAt DateTime?
+  id                 String              @id @default(cuid())
+  organizationId     String
+  profileId          String?
+  integrationId      String?
+  type               StatusEventType
+  severity           StatusEventSeverity
+  message            String?
+  channelName        String?
+  channelPicture     String?
+  providerIdentifier String?
+  entityId           String?
+  createdAt          DateTime            @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, type])
+  @@index([organizationId, profileId])
+  @@index([createdAt])
+}
+
+model AutomationDelivery {
+  id          String    @id @default(uuid())
+  key         String    @unique
+  status      String    @default("SENDING")
+  providerId  String?
+  createdAt   DateTime  @default(now())
+  completedAt DateTime?
+}
+
+model PostOperation {
+  id             String   @id
+  organizationId String
+  profileId      String?
+  requestHash    String
+  result         String?
+  createdAt      DateTime @default(now())
+  @@index([organizationId, profileId])
+}
+
+/// Scoped, single-use invitations. Only a digest of the independent code is kept.
+model StudioInvite {
+  id             String    @id @default(uuid())
+  profileId      String
+  organizationId String
+  createdById    String
+  kind           String
+  email          String?
+  role           ProfileRole?
+  account        String?
+  tokenHash      String    @unique
+  createdAt      DateTime  @default(now())
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  acceptedAt     DateTime?
+  profile        Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, profileId, createdAt])
 }

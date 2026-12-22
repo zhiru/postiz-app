@@ -1,5 +1,6 @@
 /(app)/(preview)/data-deletion/[code]/page.tsx
 /(app)/(preview)/p/[id]/page.tsx
+/(app)/(preview)/piloto/page.tsx
 /(app)/(preview)/review-ask/[action]/page.tsx
 /(app)/(preview)/unsubscribe/page.tsx
 /(app)/(site)/@modal/(.)connections/page.tsx
@@ -9,6 +10,11 @@
 /(app)/(site)/agents/[id]/page.tsx
 /(app)/(site)/agents/page.tsx
 /(app)/(site)/analytics/page.tsx
+/(app)/(site)/automacoes/[id]/page.tsx
+/(app)/(site)/automacoes/[id]/wizard/page.tsx
+/(app)/(site)/automacoes/logs/page.tsx
+/(app)/(site)/automacoes/nova/page.tsx
+/(app)/(site)/automacoes/page.tsx
 /(app)/(site)/automations/page.tsx
 /(app)/(site)/billing/lifetime/page.tsx
 /(app)/(site)/billing/page.tsx
@@ -16,8 +22,11 @@
 /(app)/(site)/connections/page.tsx
 /(app)/(site)/err/page.tsx
 /(app)/(site)/launches/page.tsx
+/(app)/(site)/marca/[[...area]]/page.tsx
 /(app)/(site)/media/page.tsx
+/(app)/(site)/neuraltalk/page.tsx
 /(app)/(site)/page.tsx
+/(app)/(site)/perfis/page.tsx
 /(app)/(site)/plugs/page.tsx
 /(app)/(site)/settings/page.tsx
 /(app)/(site)/third-party/page.tsx

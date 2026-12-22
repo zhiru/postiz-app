@@ -54,3 +54,10 @@ export * from './account.purge.workflow.v1';
 // started only while comment automations are on.
 export * from './automation.workflow';
 export * from './automation.cleanup.workflow';
+
+export * from './flow.execution.workflow';
+export * from './flow.execution.workflow.v2';
+export * from './follow-gate-resolve.workflow';
+export * from './enrich-unmatched-comment.workflow';
+
+export * from './mali-neuraltalk-publish.workflow.v1';

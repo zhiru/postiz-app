@@ -678,3 +678,33 @@ export const postContentPlainText = (value: unknown): string => {
 
   return walk(parseFragment(sanitizePostContent(value)).childNodes as any[]);
 };
+
+export const postContentToHtml = (value: string): string => {
+  const fragment = parseFragment(value);
+  if (fragment.childNodes.some((node: any) => node.tagName)) {
+    return sanitizePostContent(value);
+  }
+  return value
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map(
+      (line) =>
+        `<p>${line
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')}</p>`
+    )
+    .join('');
+};
+
+export const captionText = (value: string): string => {
+  const walk = (node: any): string => {
+    if (node.nodeName === '#text') return node.value;
+    if (node.tagName === 'br') return '\n';
+    return (
+      (node.childNodes || []).map(walk).join('') +
+      (['p', 'li', 'h1', 'h2', 'h3'].includes(node.tagName) ? '\n' : '')
+    );
+  };
+  return walk(parseFragment(postContentToHtml(value))).replace(/\n$/, '');
+};

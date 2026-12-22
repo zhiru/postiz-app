@@ -114,7 +114,25 @@ export const USER_PURGE_STEPS = [
 export type UserPurgeStep = (typeof USER_PURGE_STEPS)[number]['step'];
 
 /** Tables the purge leaves in place on purpose. */
+// Only the isolated port writes these records. accountPurgeMode rejects
+// both destructive and partial reporting runs while that port is enabled.
+// A real import needs an approved erasure plan before this hold can be lifted.
+const maliEvaluationHold =
+  'Evaluation data only. Isolated until a Mali retention and erasure plan is reviewed.';
+
 export const PURGE_KEEP: Record<string, string> = {
+  IntegrationAnalytics: maliEvaluationHold,
+  SocialComments: maliEvaluationHold,
+  ReviewLink: maliEvaluationHold,
+  ProviderCredential: maliEvaluationHold,
+  AiProviderCredential: maliEvaluationHold,
+  Profile: maliEvaluationHold,
+  ProfileMember: maliEvaluationHold,
+  Flow: maliEvaluationHold,
+  FlowMediaAlias: maliEvaluationHold,
+  UnmatchedComment: maliEvaluationHold,
+  IgnoredMedia: maliEvaluationHold,
+  RepostRule: maliEvaluationHold,
   Organization:
     'Tombstone: keeps paymentId for Stripe invoices, refunds and webhooks, and every foreign key into it valid. Name, description and API key are scrubbed.',
   User: 'Tombstone: keeps comments and legacy marketplace rows pointing at a row with no name, email or provider id.',

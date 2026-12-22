@@ -1,0 +1,510 @@
+name: postqueen-pilot
+services:
+  db:
+    container_name: ${COMPOSE_PROJECT_NAME}-db
+    labels:
+      mali.session: ${COMPOSE_PROJECT_NAME}
+      mali.task: isolated-pilot
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 260
+    cpus: 0.7
+    mem_limit: 970m
+    memswap_limit: 970m
+    logging:
+      driver: local
+      options:
+        max-size: 8m
+        max-file: "3"
+    networks:
+      - data
+    image: postgres@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    environment:
+      POSTGRES_USER: pilot
+      POSTGRES_DB: ${PILOT_DB:?required}
+      POSTGRES_PASSWORD: ${PILOT_DB_PASSWORD:?required}
+      PGDATA: /var/lib/postgresql/data/main
+    volumes:
+      - type: bind
+        source: ./data/db
+        target: /var/lib/postgresql/data
+        read_only: false
+        bind:
+          create_host_path: false
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U pilot -d ${PILOT_DB:?required}
+      interval: 5s
+      timeout: 4s
+      retries: 12
+  redis:
+    container_name: ${COMPOSE_PROJECT_NAME}-redis
+    labels:
+      mali.session: ${COMPOSE_PROJECT_NAME}
+      mali.task: isolated-pilot
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 260
+    cpus: 0.25
+    mem_limit: 284m
+    memswap_limit: 284m
+    logging:
+      driver: local
+      options:
+        max-size: 8m
+        max-file: "3"
+    networks:
+      - data
+    image: redis@sha256:2f66de68111e64c3927859f158f8e666066dae2b97d9f82770a6f37a5aa1c335
+    user: 1000:1000
+    command:
+      - redis-server
+      - --maxmemory
+      - 180mb
+      - --maxmemory-policy
+      - noeviction
+      - --appendonly
+      - yes
+    cap_drop:
+      - ALL
+    read_only: true
+    volumes:
+      - type: bind
+        source: ./data/redis
+        target: /data
+        read_only: false
+        bind:
+          create_host_path: false
+    healthcheck:
+      test:
+        - CMD
+        - redis-cli
+        - ping
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  temporal:
+    container_name: ${COMPOSE_PROJECT_NAME}-temporal
+    labels:
+      mali.session: ${COMPOSE_PROJECT_NAME}
+      mali.task: isolated-pilot
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 260
+    cpus: 0.7
+    mem_limit: 915m
+    memswap_limit: 915m
+    logging:
+      driver: local
+      options:
+        max-size: 8m
+        max-file: "3"
+    networks:
+      - data
+    image: temporalio/temporal@sha256:ad4c82c97bd12b417d1ea942610dbcd511afb250c4d5ed26c694009533df447e
+    user: 1000:1000
+    read_only: true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,mode=1777,size=95m
+    environment:
+      HOME: /tmp
+      GOMEMLIMIT: 635MiB
+      GOMAXPROCS: "2"
+    volumes:
+      - type: bind
+        source: ./data/temporal
+        target: /var/temporal
+        read_only: false
+        bind:
+          create_host_path: false
+    command:
+      - server
+      - start-dev
+      - --ip
+      - 0.0.0.0
+      - --headless
+      - --db-filename
+      - /var/temporal/local.db
+    healthcheck:
+      test:
+        - CMD
+        - temporal
+        - operator
+        - cluster
+        - health
+      interval: 6s
+      timeout: 4s
+      retries: 15
+  backend:
+    container_name: ${COMPOSE_PROJECT_NAME}-backend
+    labels:
+      mali.session: ${COMPOSE_PROJECT_NAME}
+      mali.task: isolated-pilot
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 260
+    cpus: 1.25
+    mem_limit: 2000m
+    memswap_limit: 2000m
+    logging:
+      driver: local
+      options:
+        max-size: 8m
+        max-file: "3"
+    networks:
+      - core
+      - data
+    image: ghcr.io/gkhankinay/postqueen-app@sha256:9fce4a71f6df569db1982436baeb256ddfab073e831f4886e77ce71559762bba
+    entrypoint:
+      - node
+    init: true
+    user: 1000:1000
+    working_dir: /app
+    read_only: true
+    tmpfs:
+      - /tmp:rw,mode=1777,size=250m
+    cap_drop:
+      - ALL
+    environment:
+      NODE_ENV: production
+      MAIN_URL: ${PILOT_ORIGIN:?required}
+      FRONTEND_URL: ${PILOT_ORIGIN:?required}
+      NEXT_PUBLIC_BACKEND_URL: ${PILOT_ORIGIN:?required}/api
+      BACKEND_INTERNAL_URL: http://backend:3000
+      NEXT_PUBLIC_APP_VERSION: 3.6.204-mali.hml
+      NEXT_PUBLIC_UPLOAD_STATIC_DIRECTORY: uploads
+      IS_GENERAL: "true"
+      DISABLE_REGISTRATION: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      COPILOTKIT_TELEMETRY_DISABLED: "true"
+      MALI_PILOT: "true"
+      NEXT_PUBLIC_MALI_PILOT: "false"
+      MALI_COMPATIBILITY_PORT: "true"
+      MALI_NEURALTALK_SIMULATION: "true"
+      MALI_AUTOMATION_SIMULATION: "true"
+      DATABASE_URL: postgresql://pilot:${PILOT_DB_PASSWORD:?required}@db:5432/${PILOT_DB:?required}
+      REDIS_URL: redis://redis:6379/${PILOT_CACHE:?required}
+      JWT_SECRET: ${PILOT_JWT:?required}
+      ENCRYPTION_KEY: ${PILOT_KEY:?required}
+      PORT: "3000"
+      ACCOUNT_PURGE_MODE: off
+      STORAGE_PROVIDER: local
+      UPLOAD_DIRECTORY: /uploads
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_NAMESPACE: ${PILOT_NAMESPACE:?required}
+      PILOT_REVIEWERS: ${PILOT_REVIEWERS:?required}
+      MALI_PILOT_BATCH: ${PILOT_BATCH:?required}
+      MALI_PILOT_PROFILE: ${PILOT_PROFILE:?required}
+      UPLOAD_VIA_SERVER: "true"
+      NEXT_PUBLIC_MALI_STUDIO: "true"
+      NODE_OPTIONS: --max-old-space-size=1300
+      HOME: /tmp
+      MALI_STUDIO_LOCAL: "true"
+    command:
+      - apps/backend/dist/apps/backend/src/main.js
+    volumes:
+      - type: bind
+        source: ./release/app/apps/backend/dist
+        target: /app/apps/backend/dist
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./release/app/libraries/nestjs-libraries/src/database/prisma/schema.prisma
+        target: /app/libraries/nestjs-libraries/src/database/prisma/schema.prisma
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./release/app/prisma.config.ts
+        target: /app/prisma.config.ts
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./release/app/package.json
+        target: /app/package.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./release/studio
+        target: /app/ops/mali-pilot
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./data/media
+        target: /uploads
+        read_only: false
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./data/media/pilot
+        target: /uploads/pilot
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      temporal:
+        condition: service_healthy
+  offline:
+    container_name: ${COMPOSE_PROJECT_NAME}-offline
+    labels:
+      mali.session: ${COMPOSE_PROJECT_NAME}
+      mali.task: isolated-pilot
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 260
+    cpus: 1.1
+    mem_limit: 2150m
+    memswap_limit: 2150m
+    logging:
+      driver: local
+      options:
+        max-size: 8m
+        max-file: "3"
+    networks:
+      - data
+    image: ghcr.io/gkhankinay/postqueen-app@sha256:9fce4a71f6df569db1982436baeb256ddfab073e831f4886e77ce71559762bba
+    entrypoint:
+      - node
+    init: true
+    user: 1000:1000
+    working_dir: /app
+    read_only: true
+    tmpfs:
+      - /tmp:rw,mode=1777,size=250m
+    cap_drop:
+      - ALL
+    command:
+      - ops/mali-pilot/offline.cjs
+    environment:
+      NODE_ENV: production
+      MAIN_URL: ${PILOT_ORIGIN:?required}
+      FRONTEND_URL: ${PILOT_ORIGIN:?required}
+      NEXT_PUBLIC_BACKEND_URL: ${PILOT_ORIGIN:?required}/api
+      BACKEND_INTERNAL_URL: http://backend:3000
+      NEXT_PUBLIC_APP_VERSION: 3.6.204-mali.hml
+      NEXT_PUBLIC_UPLOAD_STATIC_DIRECTORY: uploads
+      IS_GENERAL: "true"
+      DISABLE_REGISTRATION: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      COPILOTKIT_TELEMETRY_DISABLED: "true"
+      MALI_PILOT: "true"
+      NEXT_PUBLIC_MALI_PILOT: "false"
+      MALI_COMPATIBILITY_PORT: "true"
+      MALI_NEURALTALK_SIMULATION: "true"
+      MALI_AUTOMATION_SIMULATION: "true"
+      DATABASE_URL: postgresql://pilot:${PILOT_DB_PASSWORD:?required}@db:5432/${PILOT_DB:?required}
+      REDIS_URL: redis://redis:6379/${PILOT_CACHE:?required}
+      JWT_SECRET: ${PILOT_JWT:?required}
+      ENCRYPTION_KEY: ${PILOT_KEY:?required}
+      PORT: "3100"
+      ACCOUNT_PURGE_MODE: off
+      STORAGE_PROVIDER: local
+      UPLOAD_DIRECTORY: /uploads
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_NAMESPACE: ${PILOT_NAMESPACE:?required}
+      MALI_PILOT_BATCH: ${PILOT_BATCH:?required}
+      MALI_PILOT_PROFILE: ${PILOT_PROFILE:?required}
+      UPLOAD_VIA_SERVER: "true"
+      NEXT_PUBLIC_MALI_STUDIO: "true"
+      NODE_OPTIONS: --max-old-space-size=1300
+      HOME: /tmp
+      WORKER_CONCURRENCY_DIVIDER: "16"
+      MEDIA_PROCESSING_CONCURRENCY: "1"
+    volumes:
+      - type: bind
+        source: ./release/studio
+        target: /app/ops/mali-pilot
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./release/worker
+        target: /app/apps/orchestrator/dist
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./data/media
+        target: /uploads
+        read_only: false
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./data/media/pilot
+        target: /uploads/pilot
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      temporal:
+        condition: service_healthy
+  frontend:
+    container_name: ${COMPOSE_PROJECT_NAME}-frontend
+    labels:
+      mali.session: ${COMPOSE_PROJECT_NAME}
+      mali.task: isolated-pilot
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 260
+    cpus: 1.15
+    mem_limit: 1450m
+    memswap_limit: 1450m
+    logging:
+      driver: local
+      options:
+        max-size: 8m
+        max-file: "3"
+    networks:
+      - core
+    image: ghcr.io/gkhankinay/postqueen-app@sha256:9fce4a71f6df569db1982436baeb256ddfab073e831f4886e77ce71559762bba
+    entrypoint:
+      - node
+    init: true
+    user: 1000:1000
+    working_dir: /app/apps/frontend
+    read_only: true
+    tmpfs:
+      - /tmp:rw,mode=1777,size=250m
+    cap_drop:
+      - ALL
+    command:
+      - /app/node_modules/next/dist/bin/next
+      - start
+      - -p
+      - "4200"
+      - -H
+      - 0.0.0.0
+    environment:
+      NODE_ENV: production
+      MAIN_URL: ${PILOT_ORIGIN:?required}
+      FRONTEND_URL: ${PILOT_ORIGIN:?required}
+      NEXT_PUBLIC_BACKEND_URL: ${PILOT_ORIGIN:?required}/api
+      BACKEND_INTERNAL_URL: http://backend:3000
+      NEXT_PUBLIC_APP_VERSION: 3.6.204-mali.hml
+      NEXT_PUBLIC_UPLOAD_STATIC_DIRECTORY: uploads
+      IS_GENERAL: "true"
+      DISABLE_REGISTRATION: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      COPILOTKIT_TELEMETRY_DISABLED: "true"
+      MALI_PILOT: "true"
+      NEXT_PUBLIC_MALI_PILOT: "false"
+      MALI_COMPATIBILITY_PORT: "true"
+      MALI_NEURALTALK_SIMULATION: "true"
+      MALI_AUTOMATION_SIMULATION: "true"
+      UPLOAD_VIA_SERVER: "true"
+      NEXT_PUBLIC_MALI_STUDIO: "true"
+      HOME: /tmp
+      NODE_OPTIONS: --max-old-space-size=970
+    volumes:
+      - type: bind
+        source: ./release/web
+        target: /app/apps/frontend/.next
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./release/app/apps/frontend/public
+        target: /app/apps/frontend/public
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./release/app/package.json
+        target: /app/package.json
+        read_only: true
+        bind:
+          create_host_path: false
+  gateway:
+    container_name: ${COMPOSE_PROJECT_NAME}-gateway
+    labels:
+      mali.session: ${COMPOSE_PROJECT_NAME}
+      mali.task: isolated-pilot
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 260
+    cpus: 0.5
+    mem_limit: 500m
+    memswap_limit: 500m
+    logging:
+      driver: local
+      options:
+        max-size: 8m
+        max-file: "3"
+    networks:
+      core: {}
+      edge: {}
+    image: ghcr.io/gkhankinay/postqueen-app@sha256:9fce4a71f6df569db1982436baeb256ddfab073e831f4886e77ce71559762bba
+    entrypoint:
+      - node
+    init: true
+    user: 1000:1000
+    working_dir: /app
+    read_only: true
+    tmpfs:
+      - /tmp:rw,mode=1777,size=250m
+    cap_drop:
+      - ALL
+    command:
+      - ops/mali-pilot/gateway.cjs
+    environment:
+      PILOT_REVIEWERS: ${PILOT_REVIEWERS:?required}
+      PILOT_ORIGIN: ${PILOT_ORIGIN:?required}
+      PILOT_PROFILE: ${PILOT_PROFILE:?required}
+      PILOT_DB: ${PILOT_DB:?required}
+    volumes:
+      - type: bind
+        source: ./release/studio
+        target: /app/ops/mali-pilot
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./release/app/apps/frontend/public/branding
+        target: /branding
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./data/media
+        target: /media
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./comparativo
+        target: /comparativo
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      - backend
+      - frontend
+networks:
+  core:
+    internal: true
+  data:
+    internal: true
+  edge:
+    internal: true

@@ -49,6 +49,7 @@ export async function proxy(request: NextRequest) {
   }
 
   if (
+    /^\/branding\/mali-(?:icon\.svg|logo\.webp|apple-touch-icon\.png)$/.test(nextUrl.pathname) ||
     nextUrl.pathname.startsWith('/uploads/') ||
     nextUrl.pathname.startsWith('/p/') ||
     // The status link a platform's data deletion answer hands the person who

@@ -14,11 +14,11 @@ import {
 describe('authShareMetadata', () => {
   it('sets the tags Facebook Sharing Debugger asks for on the public homepage', () => {
     const share = authShareMetadata('/');
-    assert.equal(share.openGraph?.title, 'PostQueen');
+    assert.equal(share.openGraph?.title, 'Mali Posts');
     assert.equal(share.openGraph?.description, AUTH_OG_DESCRIPTION);
     assert.equal(share.openGraph?.url, '/');
     assert.equal(share.openGraph?.type, 'website');
-    assert.equal(share.openGraph?.siteName, 'PostQueen');
+    assert.equal(share.openGraph?.siteName, 'Mali Posts');
     assert.equal(share.twitter?.card, 'summary_large_image');
     assert.equal(share.facebook?.appId, FACEBOOK_OG_APP_ID);
     assert.equal(FACEBOOK_OG_APP_ID, '1987692731891592');

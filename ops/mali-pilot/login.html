@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="robots" content="noindex,nofollow,noarchive" />
+    <meta name="theme-color" content="#f6f8fc" />
+    <link rel="icon" href="/branding/mali-icon.svg" />
+    <title>PostQueen · Homologação</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        font:
+          16px/1.5 system-ui,
+          -apple-system,
+          sans-serif;
+        margin: 0;
+        background: #f5f7fb;
+        color: #12203a;
+      }
+      main {
+        max-width: 470px;
+        margin: auto;
+        min-height: 100dvh;
+        display: flex;
+        justify-content: center;
+        flex-direction: column;
+        padding: clamp(16px, 5vw, 32px);
+      }
+      article {
+        padding: clamp(21px, 6vw, 35px);
+        background: white;
+        border: 1px solid #dce2eb;
+        border-radius: 24px;
+        box-shadow: 0 16px 50px rgba(18, 32, 58, 0.06);
+      }
+      header,
+      aside,
+      button {
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
+      }
+      header {
+        font-size: 20px;
+        font-weight: 750;
+        letter-spacing: -0.6px;
+        margin-bottom: 34px;
+      }
+      header small {
+        margin-left: auto;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0;
+        color: #294ea1;
+        border-radius: 6px;
+        background: #edf3ff;
+        padding: 4px 9px;
+      }
+      h1 {
+        margin: 0;
+        font-size: clamp(25px, 6.6vw, 31px);
+        letter-spacing: -1.1px;
+        line-height: 1.16;
+      }
+      p {
+        margin: 9px 0 22px;
+        color: #495a74;
+        font-size: 15px;
+      }
+      label {
+        display: block;
+        margin: 14px 0 6px;
+        font-size: 14px;
+        font-weight: 630;
+      }
+      input,
+      button {
+        font: inherit;
+        min-height: 49px;
+        width: 100%;
+        border-radius: 12px;
+        padding: 10px 13px;
+      }
+      input {
+        border: 1px solid #b9c4d3;
+        background: #fff;
+        color: #12203a;
+      }
+      button {
+        margin-top: 22px;
+        cursor: pointer;
+        justify-content: center;
+        font-weight: 650;
+        background: #154fd6;
+        color: white;
+        border: 0;
+      }
+      button:hover {
+        background: #1242b6;
+      }
+      :focus-visible {
+        outline: 3px solid #327cff;
+        outline-offset: 3px;
+      }
+      aside {
+        font-size: 13px;
+        color: #46597b;
+        margin: 22px 5px 0;
+        justify-content: center;
+      }
+      svg {
+        flex-shrink: 0;
+        width: 20px;
+        height: 20px;
+        fill: none;
+        stroke: currentColor;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        stroke-width: 1.8;
+      }
+      [role="alert"] {
+        color: #a72a26;
+        font-size: 14px;
+        font-weight: 550;
+        margin: 14px 0 0;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <article>
+        <header>
+          <img
+            src="/branding/mali-icon.svg"
+            width="32"
+            height="32"
+            alt=""
+          />Grupo Mali<small>Homologação</small>
+        </header>
+        <h1>PostQueen</h1>
+        <p>
+          Explore o calendário, o editor e as aprovações. Use o mesmo acesso do
+          piloto.
+        </p>
+        <form method="post" action="/entrar">
+          <label for="user">Usuário</label>
+          <input
+            id="user"
+            name="user"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+            maxlength="48"
+            required
+          />
+          <label for="pass">Senha de teste</label>
+          <input
+            type="password"
+            id="pass"
+            name="pass"
+            autocomplete="current-password"
+            maxlength="128"
+            required
+          />
+          <!--error-->
+          <button type="submit">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M14 4h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-5M3 12h12m-5-5 5 5-5 5"
+              /></svg
+            >Entrar
+          </button>
+        </form>
+      </article>
+      <aside>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="m12 3 8 3v6c0 5-5 8-8 9-3-1-8-4-8-9V6l8-3zM8.5 12l2.5 2.5 4.5-5"
+          /></svg
+        >Ambiente de teste. As alterações ficam salvas aqui. Nenhum conteúdo vai
+        para as redes sociais.
+      </aside>
+    </main>
+  </body>
+</html>

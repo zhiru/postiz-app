@@ -16,7 +16,8 @@ i18next
   .init({
     supportedLngs: languages,
     fallbackLng,
-    lng: undefined,
+    // The isolated review uses a single locale on both sides of hydration.
+    lng: process.env.NEXT_PUBLIC_MALI_PILOT === 'true' ? 'pt-BR' : undefined,
     fallbackNS: defaultNS,
     defaultNS,
     detection: {

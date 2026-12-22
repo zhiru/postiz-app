@@ -46,16 +46,16 @@ export function authShareMetadata(
   return {
     description: AUTH_OG_DESCRIPTION,
     openGraph: {
-      title: 'PostQueen',
+      title: 'Mali Posts',
       description: AUTH_OG_DESCRIPTION,
       url,
       type: 'website',
-      siteName: 'PostQueen',
+      siteName: 'Mali Posts',
       images: [AUTH_OG_IMAGE],
     },
     twitter: {
       card: 'summary_large_image',
-      title: 'PostQueen',
+      title: 'Mali Posts',
       description: AUTH_OG_DESCRIPTION,
       images: [AUTH_OG_IMAGE_PATH],
     },

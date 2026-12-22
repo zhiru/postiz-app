@@ -1,3 +1,4 @@
+import { PrismaTransaction } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { PrismaRepository } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { withPostChannelDisplayName } from '@gitroom/nestjs-libraries/database/prisma/integrations/channel.display.name';
 import { Injectable } from '@nestjs/common';
@@ -58,13 +59,96 @@ export class PostsRepository {
     private _comments: PrismaRepository<'comments'>,
     private _tags: PrismaRepository<'tags'>,
     private _tagsPosts: PrismaRepository<'tagsPosts'>,
-    private _errors: PrismaRepository<'errors'>
+    private _errors: PrismaRepository<'errors'>,
+    private readonly _transaction: PrismaTransaction
   ) {}
+
+  getRecipientPreviewPost(
+    orgId: string,
+    profileId: string | undefined,
+    id: string
+  ) {
+    return this._post.model.post.findFirst({
+      where: {
+        id,
+        organizationId: orgId,
+        ...(profileId ? { profileId } : {}),
+        deletedAt: null,
+        OR: [{ profileId: null }, { profile: { deletedAt: null } }],
+        integration: {
+          organizationId: orgId,
+          ...(profileId ? { profileId } : {}),
+          deletedAt: null,
+        },
+      },
+      select: {
+        id: true,
+        organizationId: true,
+        profileId: true,
+        integrationId: true,
+        settings: true,
+        state: true,
+        releaseId: true,
+        integration: { select: { providerIdentifier: true, profileId: true } },
+      },
+    });
+  }
+
+  getPostOperations(
+    ids: string[],
+    organizationId: string,
+    profileId: string | null
+  ) {
+    return this._transaction.model.$transaction((tx) =>
+      tx.postOperation.findMany({
+        where: { id: { in: ids }, organizationId, profileId },
+        select: { id: true, result: true },
+      })
+    );
+  }
+
+  async reservePostOperation(
+    id: string,
+    organizationId: string,
+    profileId: string | undefined,
+    requestHash: string
+  ) {
+    try {
+      await this._transaction.model.$transaction((tx) =>
+        tx.postOperation.create({
+          data: { id, organizationId, profileId, requestHash },
+        })
+      );
+      return { claimed: true, requestHash, result: null as string | null };
+    } catch (error) {
+      if ((error as { code?: string }).code !== 'P2002') throw error;
+      const receipt = await this._transaction.model.$transaction((tx) =>
+        tx.postOperation.findUnique({ where: { id } })
+      );
+      if (!receipt) throw error;
+      return {
+        claimed: false,
+        requestHash: receipt.requestHash,
+        result: receipt.result,
+      };
+    }
+  }
+
+  completePostOperation(id: string, result: unknown) {
+    return this._transaction.model.$transaction((tx) =>
+      tx.postOperation.update({
+        where: { id },
+        data: { result: JSON.stringify(result) },
+        select: { id: true },
+      })
+    );
+  }
 
   searchForMissingThreeHoursPosts() {
     return this._post.model.post.findMany({
       where: {
         integration: {
+          providerIdentifier: { not: 'neuraltalk' },
           refreshNeeded: false,
           inBetweenSteps: false,
           disabled: false,
@@ -190,6 +274,7 @@ export class PostsRepository {
       // therefore dropped `deletedAt: null` and returned posts belonging to
       // channels the user had already disconnected. Merge, do not re-declare.
       integration: {
+        providerIdentifier: { not: 'neuraltalk' },
         deletedAt: null as any,
         organizationId: orgId,
         ...(query.customer ? { customerId: query.customer } : {}),
@@ -388,6 +473,7 @@ export class PostsRepository {
       intervalInDays: null as number | null,
 
       integration: {
+        providerIdentifier: { not: 'neuraltalk' },
         deletedAt: null as any,
         organizationId: orgId,
         ...(query.customer

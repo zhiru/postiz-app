@@ -35,6 +35,9 @@ const appRoutes = () => {
 describe('pages whose address carries a secret', () => {
   it('get no ads tag', () => {
     for (const href of [
+      '/marca/revisao?post=sample',
+      '/revisao/sample',
+      '/convite/sample',
       '/auth/forgot/reset-token',
       '/auth/activate/activation-code',
       '/integrations/connect/connect-token',

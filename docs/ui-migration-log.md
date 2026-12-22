@@ -2028,3 +2028,22 @@ This departs from the design handoff on purpose: the prototype's plan-card inven
 ## An import from Reel.Farm or another provider says when its videos are still converting
 
 **api +1 (`/media/${id}/status`); i18n +1 (`media_imported_processing`); no route, gate or loop change.** 2026-12-12, media pipeline fixes. Import From → Import Selected saves each file the way an upload is saved, so a video comes back `processing` and the library leaves it out until the normalizer has converted it. The modal still said "Media imported successfully" and refreshed the library once, so the videos were missing from the list it showed. When any imported file is still converting, the success toast now reads "Media imported. Videos appear in the library once they are ready.", and the library is refreshed again as each of them finishes: the modal asks `GET /media/:id/status` every five seconds, as the uploader already does (`uppy.upload.ts`), and gives up where the uploader does (25 minutes, or five rounds with no answer). It keeps asking after the modal has closed. A video the server removed instead of converting (one that is no video at all) never shows up, so the modal then shows the uploader's existing warning, "The video could not be converted." with the reason (`could_not_convert_file`, already in the key set). The route is not new to the backend; the uploader has called it since the normalizer shipped, but from the shared library, which the api list does not read. In the same change the uploader stops calling an mp4 that is no video at all (a truncated file, or one with sound only) usable: the server now takes such a file out of the library as it does a .mov it cannot convert (keeping the stored file, which a .mov does not), and the uploader shows its existing "The video could not be converted." warning with the reason instead of "kept as it came". Nothing new is drawn and none of it is in the design handoff. The key is in all 16 locales and `i18n.lock`. `scripts/ui-migration-check.sh --update` changed `api.txt` and `i18n.txt` only.
+
+## Mali compatibility check on v3.6.204
+
+The isolated evaluation carries the four earlier Mali port commits onto
+`d53b862d064c`. Profiles, automation flows, NeuralTalk and the private approval
+pilot add eight routes, ten API paths recognized by the guard and 422 UI
+translation keys. These are intentional additions. No previous entry was
+removed. Feature gates and the reduced-motion check were unchanged.
+`scripts/ui-migration-check.sh --update` recorded these additions. A second
+normal run passed. Real delivery and live account data are outside the test.
+
+## Mali brand tools in the isolated v3.6.204 evaluation
+
+The additional /marca/[[...area]] page groups eleven profile tools using the
+PostQueen shell. The two new request paths detected by the guard are /studio
+and /studio/export. The translation list gains 387 ms_ strings (including singular counts) and the
+existing pilot's mp_unavailable message. Running ui-migration-check.sh
+--update recorded those additions without removing previous entries or
+changing feature gates or motion checks. No change to production publishing.

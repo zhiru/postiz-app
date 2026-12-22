@@ -54,6 +54,12 @@
 /copilot/${threadId}/state
 /copilot/list
 /customers
+/flows
+/flows/${flowId}/executions/${executionId}/publication
+/flows/${flowId}/executions/${executionId}/redispatch
+/flows/${id}
+/flows/${id}/executions
+/flows/integrations
 /impersonate-${name}
 /integrations
 /integrations/${integration.id}/custom-name
@@ -105,6 +111,7 @@
 /notifications
 /notifications/list
 /oauth/authorize
+/pilot-reviews
 /posts
 /posts/${current.group}
 /posts/${existingData.group}
@@ -138,6 +145,9 @@
 /posts/tags
 /posts/tags/${tag.id}
 /posts/valid
+/profiles
+/profiles/${selected}/members
+/profiles/${selected}/members/${member.userId}
 /public/emails/unsubscribe
 /public/posts/${previewId}/comments
 /public/review-ask/${action}
@@ -155,6 +165,8 @@
 /signatures
 /signatures/${row.id}
 /signatures/default
+/studio
+/studio/export
 /switch-search-${name}
 /third-party
 /third-party/${identifier}

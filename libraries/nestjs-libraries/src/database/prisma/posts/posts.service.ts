@@ -3131,6 +3131,10 @@ export class PostsService {
       throw new BadRequestException('Post not found');
     }
 
+    if (getPostById.integration.providerIdentifier === 'neuraltalk') {
+      throw new BadRequestException('NeuralTalk deliveries use the NeuralTalk queue.');
+    }
+
     // A comment goes out with its main post: as a draft it would still be
     // published, and a run of its own fails and keeps what it set aside.
     if (getPostById.parentPostId) {
@@ -3255,6 +3259,9 @@ export class PostsService {
     republish = false
   ) {
     const getPostById = await this._postRepository.getPostById(id, orgId);
+    if (getPostById?.integration.providerIdentifier === 'neuraltalk') {
+      throw new BadRequestException('NeuralTalk deliveries use the NeuralTalk schedule.');
+    }
 
     // Calendar drag used to send action: 'schedule' for every drop. That
     // promotes DRAFT → QUEUE and starts Temporal, which publishes at once if

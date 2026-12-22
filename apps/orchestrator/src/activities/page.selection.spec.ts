@@ -81,6 +81,15 @@ describe('the posts a run publishes, on a channel without its page', () => {
     assert.equal(first.integration.inBetweenSteps, true);
   });
 
+  it('keeps an imported channel out of the standard publishing workflow', async () => {
+    const { activity } = activityFor({ providerIdentifier: 'imported' });
+    Object.assign(activity, {
+      _integrationManager: { getSocialIntegration: () => undefined },
+    });
+    assert.equal(await activity.getPost('org-1', 'post-1'), false);
+    assert.deepEqual(await activity.getPostsList('org-1', 'post-1'), []);
+  });
+
   it('leaves a channel that picked its page as it is', async () => {
     const { activity } = activityFor({ internalId: 'page-1' });
     const [root] = await activity.getPostsList('org-1', 'post-1');

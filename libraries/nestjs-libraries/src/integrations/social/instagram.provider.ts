@@ -1,3 +1,22 @@
+import { ssrfSafeFetch } from '../../dtos/webhooks/ssrf.safe.dispatcher';
+import { CommentAutomationDeliveryError } from './social.integrations.interface';
+import type { InstagramDmButton } from './instagram-dm-button.type';
+import { metaGraphUrl } from './meta-graph.constants';
+function buildButton(button: InstagramDmButton) {
+  if (button.kind === 'postback') {
+    return {
+      type: 'postback',
+      title: button.title.slice(0, 20),
+      payload: button.payload,
+    };
+  }
+  return {
+    type: 'web_url',
+    url: button.url,
+    title: button.title.slice(0, 20),
+  };
+}
+
 import {
   AnalyticsData,
   AuthTokenDetails,
@@ -2551,5 +2570,532 @@ export class InstagramProvider
     ).json();
 
     return { id: message_id, recipientId: recipient_id };
+  }
+
+  async sendDM(
+    accessToken: string,
+    igScopedUserId: string,
+    message: string,
+    type = 'graph.facebook.com'
+  ): Promise<{ recipientId: string; messageId: string }> {
+    const url =
+      type === 'graph.instagram.com'
+        ? this.commentMutationUrl(type, 'me/messages')
+        : await this.resolvePageMessagesUrl(accessToken, type);
+    const result = await this.sendCommentMutation(
+      url,
+      accessToken,
+      {
+        recipient: { id: igScopedUserId },
+        message: { text: message },
+      },
+      'message_id'
+    );
+    return { recipientId: result.recipient_id, messageId: result.message_id };
+  }
+
+  async sendMediaDM(
+    accessToken: string,
+    recipientId: string,
+    mediaType: 'image' | 'video',
+    url: string,
+    type = 'graph.facebook.com'
+  ) {
+    const endpoint =
+      type === 'graph.instagram.com'
+        ? this.commentMutationUrl(type, 'me/messages')
+        : await this.resolvePageMessagesUrl(accessToken, type);
+    const result = await this.sendCommentMutation(
+      endpoint,
+      accessToken,
+      {
+        recipient: { id: recipientId },
+        message: { attachment: { type: mediaType, payload: { url } } },
+      },
+      'message_id'
+    );
+    return { recipientId: result.recipient_id, messageId: result.message_id };
+  }
+
+  private async resolvePageMessagesUrl(
+    accessToken: string,
+    type = 'graph.facebook.com'
+  ): Promise<string> {
+    try {
+      const response = await ssrfSafeFetch(
+        this.commentMutationUrl(type, 'me'),
+        {
+          headers: { Authorization: 'Bearer ' + accessToken.split('___')[0] },
+          signal: AbortSignal.timeout(25000),
+          redirect: 'error',
+        }
+      );
+      const body = await response.json();
+      if (
+        !response.ok ||
+        typeof body.id !== 'string' ||
+        !body.id ||
+        body.error
+      ) {
+        throw new CommentAutomationDeliveryError('rejected');
+      }
+      return this.commentMutationUrl(
+        type,
+        encodeURIComponent(body.id) + '/messages'
+      );
+    } catch {
+      // No mutation was attempted when resolving the account failed.
+      throw new CommentAutomationDeliveryError('rejected');
+    }
+  }
+
+  async sendPrivateReply(
+    accessToken: string,
+    igAccountId: string,
+    commentId: string,
+    message: string,
+    button?: InstagramDmButton,
+    type = 'graph.facebook.com'
+  ): Promise<{ recipientId: string; messageId: string }> {
+    const payload = button
+      ? {
+          attachment: {
+            type: 'template',
+            payload: {
+              template_type: 'button',
+              text: message.slice(0, 640),
+              buttons: [buildButton(button)],
+            },
+          },
+        }
+      : { text: message };
+    const result = await this.sendCommentMutation(
+      this.commentMutationUrl(
+        type,
+        encodeURIComponent(igAccountId) + '/messages'
+      ),
+      accessToken,
+      { recipient: { comment_id: commentId }, message: payload },
+      'message_id'
+    );
+    return { recipientId: result.recipient_id, messageId: result.message_id };
+  }
+
+  async replyToComment(
+    token: string,
+    commentId: string,
+    message: string,
+    integration: Integration | string,
+    type = 'graph.facebook.com'
+  ): Promise<{ id: string }> {
+    const host = typeof integration === 'string' ? integration : type;
+    const result = await this.sendCommentMutation(
+      this.commentMutationUrl(host, encodeURIComponent(commentId) + '/replies'),
+      token,
+      { message },
+      'id'
+    );
+    return { id: result.id };
+  }
+
+  async subscribeToWebhooks(
+    igAccountId: string,
+    pageAccessToken: string,
+    type = 'graph.facebook.com',
+    appId?: string
+  ): Promise<boolean> {
+    try {
+      if (!appId) throw new Error();
+      const token = pageAccessToken.split('___')[0];
+      // Page installation/messaging is separate from the app-level Instagram
+      // comments subscription, which is checked before flow activation.
+      const requiredFields =
+        type === 'graph.instagram.com'
+          ? ['comments', 'messages']
+          : ['messages'];
+      const current = await this.checkWebhookSubscription(
+        igAccountId,
+        token,
+        type,
+        appId
+      );
+      if (requiredFields.every((field) => current.fields.includes(field)))
+        return true;
+      const accountId =
+        type === 'graph.instagram.com'
+          ? igAccountId
+          : await this.getPageIdForIgAccount(token, igAccountId, type);
+      if (!accountId) throw new Error();
+      const params = new URLSearchParams({
+        // A shared app can serve Chatwoot too; never replace its existing fields.
+        subscribed_fields: [
+          ...new Set([...current.fields, ...requiredFields]),
+        ].join(','),
+        access_token: token,
+      });
+      const response = await ssrfSafeFetch(
+        `${metaGraphUrl(type)}/${encodeURIComponent(
+          accountId
+        )}/subscribed_apps?${params}`,
+        {
+          method: 'POST',
+          signal: AbortSignal.timeout(25000),
+          redirect: 'error',
+        }
+      );
+      if (!response.ok) throw new Error();
+      const body = await response.json();
+      if (body?.error || body?.success !== true) throw new Error();
+      return true;
+    } catch {
+      throw new Error('Could not subscribe to Instagram webhooks');
+    }
+  }
+
+  async checkWebhookSubscription(
+    igAccountId: string,
+    pageAccessToken: string,
+    type = 'graph.facebook.com',
+    appId?: string
+  ): Promise<{ subscribed: boolean; fields: string[] }> {
+    try {
+      if (!appId) throw new Error();
+      const token = pageAccessToken.split('___')[0];
+      const accountId =
+        type === 'graph.instagram.com'
+          ? igAccountId
+          : await this.getPageIdForIgAccount(token, igAccountId, type);
+      if (!accountId) throw new Error();
+      const params = new URLSearchParams({
+        fields: 'id,subscribed_fields',
+        access_token: token,
+      });
+      const response = await ssrfSafeFetch(
+        `${metaGraphUrl(type)}/${encodeURIComponent(
+          accountId
+        )}/subscribed_apps?${params}`,
+        { signal: AbortSignal.timeout(25000), redirect: 'error' }
+      );
+      if (!response.ok) throw new Error();
+      const body = await response.json();
+      if (
+        body?.error ||
+        !Array.isArray(body?.data) ||
+        body.data.some((app: any) => typeof app?.id !== 'string' || !app.id)
+      ) {
+        throw new Error();
+      }
+      const apps = body.data.filter((app: any) => app.id === appId);
+      // Never overwrite unknown fields if this app is on a later result page.
+      if (body.paging?.next && !apps.length) throw new Error();
+      if (
+        apps.some(
+          (app: any) =>
+            !Array.isArray(app.subscribed_fields) ||
+            app.subscribed_fields.some(
+              (field: any) => typeof field !== 'string' || !field
+            )
+        )
+      ) {
+        throw new Error();
+      }
+      const fields: string[] = apps.flatMap(
+        (app: any) => app.subscribed_fields
+      );
+      return { subscribed: apps.length > 0, fields };
+    } catch {
+      throw new Error('Could not check Instagram webhook subscription');
+    }
+  }
+
+  async getPageIdForIgAccount(
+    pageAccessToken: string,
+    igAccountId: string,
+    type = 'graph.facebook.com'
+  ): Promise<string | null> {
+    try {
+      // The page access token is scoped to a specific page.
+      // We can get the page ID by calling /me with the page token.
+      const response = await this.fetch(
+        `${metaGraphUrl(type)}/me?fields=id&access_token=${pageAccessToken}`
+      );
+      const body = await response.json();
+      if (body.id) {
+        return body.id;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  async ensureWebhookSubscription(
+    pageAccessToken: string,
+    igAccountId: string,
+    type = 'graph.facebook.com',
+    appId?: string
+  ): Promise<boolean> {
+    // Facebook Login uses the linked Page; Instagram Login uses the IG account.
+    return this.subscribeToWebhooks(igAccountId, pageAccessToken, type, appId);
+  }
+
+  async getMediaMetadata(
+    mediaId: string,
+    accessToken: string,
+    type = 'graph.facebook.com'
+  ): Promise<{
+    id: string;
+    permalink?: string;
+    caption?: string;
+    thumbnailUrl?: string;
+    mediaType?: string;
+    isAd?: boolean;
+  }> {
+    accessToken = accessToken.split('___')[0];
+    // boost_eligibility_info so existe em "Instagram API with Facebook Login"
+    // (host graph.facebook.com). "Instagram API with Instagram Login"
+    // (host graph.instagram.com / standalone) NAO expoe esse campo —
+    // documentado em https://developers.facebook.com/docs/instagram-platform/reference/instagram-media
+    // Quando sabemos pelo host que nao vai funcionar, pulamos o campo direto.
+    // Caso o host nao seja reconhecido, o retry abaixo cobre como safety net.
+    const baseFields =
+      'id,caption,media_type,media_url,thumbnail_url,permalink';
+    const supportsBoostField = type.includes('graph.facebook.com');
+    const withBoost = `${baseFields},boost_eligibility_info`;
+    const initialFields = supportsBoostField ? withBoost : baseFields;
+
+    const tryFetch = async (fields: string) => {
+      const response = await fetch(
+        `${metaGraphUrl(
+          type
+        )}/${mediaId}?fields=${fields}&access_token=${accessToken}`
+      );
+      const body = await response.json();
+      return { response, body };
+    };
+
+    let { response, body } = await tryFetch(initialFields);
+    if (supportsBoostField && (!response.ok || body?.error)) {
+      const message: string = body?.error?.message ?? '';
+      const isNonexistingField =
+        /nonexisting field/i.test(message) &&
+        /boost_eligibility_info/i.test(message);
+      if (isNonexistingField) {
+        // Defensive: host eh facebook mas o app type nao suporta o campo.
+        ({ response, body } = await tryFetch(baseFields));
+      }
+    }
+
+    if (!response.ok || body?.error) {
+      throw new Error(
+        `IG getMediaMetadata failed (HTTP ${response.status}): ${
+          body?.error?.message ?? JSON.stringify(body).slice(0, 200)
+        }`
+      );
+    }
+
+    const eligibleToBoost = body?.boost_eligibility_info?.eligible_to_boost;
+    const isAd =
+      typeof eligibleToBoost === 'boolean' ? !eligibleToBoost : undefined;
+
+    return {
+      id: body.id,
+      permalink: body.permalink,
+      caption: body.caption,
+      thumbnailUrl: body.thumbnail_url ?? body.media_url,
+      mediaType: body.media_type,
+      isAd,
+    };
+  }
+
+  async getRecentMedia(
+    igAccountId: string,
+    accessToken: string,
+    type = 'graph.facebook.com',
+    limit = 25,
+    after?: string
+  ): Promise<{
+    posts: Array<{
+      id: string;
+      caption?: string;
+      mediaType: string;
+      mediaUrl?: string;
+      thumbnailUrl?: string;
+      permalink?: string;
+      timestamp?: string;
+    }>;
+    nextCursor: string | null;
+  }> {
+    try {
+      const [pageToken, userToken] = accessToken.split('___');
+      const params = new URLSearchParams({
+        fields:
+          'id,caption,media_type,media_url,thumbnail_url,permalink,timestamp',
+        limit: String(limit),
+        access_token: userToken || pageToken,
+        ...(after ? { after } : {}),
+      });
+      const response = await ssrfSafeFetch(
+        `${metaGraphUrl(type)}/${encodeURIComponent(
+          igAccountId
+        )}/media?${params}`,
+        { signal: AbortSignal.timeout(25000), redirect: 'error' }
+      );
+      if (!response.ok) throw new Error();
+      const body = await response.json();
+      if (
+        body?.error ||
+        !Array.isArray(body?.data) ||
+        body.data.some(
+          (item: any) =>
+            !item ||
+            typeof item.id !== 'string' ||
+            !item.id ||
+            typeof item.media_type !== 'string' ||
+            !item.media_type
+        )
+      ) {
+        throw new Error();
+      }
+      const nextCursor = body.paging?.next ? body.paging?.cursors?.after : null;
+      if (
+        body.paging?.next &&
+        (typeof nextCursor !== 'string' || !nextCursor || nextCursor === after)
+      ) {
+        throw new Error();
+      }
+      return {
+        posts: body.data.map((m: any) => ({
+          id: m.id,
+          caption: m.caption,
+          mediaType: m.media_type,
+          mediaUrl: m.media_url,
+          thumbnailUrl: m.thumbnail_url,
+          permalink: m.permalink,
+          timestamp: m.timestamp,
+        })),
+        nextCursor,
+      };
+    } catch {
+      throw new Error('Could not retrieve Instagram media');
+    }
+  }
+
+  async getRecentStories(
+    igAccountId: string,
+    accessToken: string,
+    type = 'graph.facebook.com'
+  ): Promise<{
+    stories: Array<{
+      id: string;
+      caption?: string;
+      mediaType: string;
+      mediaUrl?: string;
+      thumbnailUrl?: string;
+      permalink?: string;
+      timestamp?: string;
+    }>;
+  }> {
+    // Instagram Graph API only exposes active stories (last 24h) via this edge.
+    try {
+      const [pageToken, userToken] = accessToken.split('___');
+      const params = new URLSearchParams({
+        fields:
+          'id,caption,media_type,media_url,thumbnail_url,permalink,timestamp',
+        access_token: userToken || pageToken,
+        limit: '100',
+      });
+      const stories: any[] = [];
+      const seen = new Set<string>();
+      for (let page = 0; page < 20; page++) {
+        const response = await ssrfSafeFetch(
+          `${metaGraphUrl(type)}/${encodeURIComponent(
+            igAccountId
+          )}/stories?${params}`,
+          { signal: AbortSignal.timeout(25000), redirect: 'error' }
+        );
+        if (!response.ok) throw new Error();
+        const body = await response.json();
+        if (
+          body?.error ||
+          !Array.isArray(body?.data) ||
+          body.data.some(
+            (item: any) =>
+              !item ||
+              typeof item.id !== 'string' ||
+              !item.id ||
+              typeof item.media_type !== 'string' ||
+              !item.media_type
+          )
+        ) {
+          throw new Error();
+        }
+        stories.push(
+          ...body.data.map((m: any) => ({
+            id: m.id,
+            caption: m.caption,
+            mediaType: m.media_type,
+            mediaUrl: m.media_url,
+            thumbnailUrl: m.thumbnail_url,
+            permalink: m.permalink,
+            timestamp: m.timestamp,
+          }))
+        );
+        const after = body.paging?.next
+          ? body.paging?.cursors?.after
+          : undefined;
+        if (!body.paging?.next) return { stories };
+        if (typeof after !== 'string' || !after || seen.has(after))
+          throw new Error();
+        seen.add(after);
+        params.set('after', after);
+      }
+      throw new Error();
+    } catch {
+      throw new Error('Could not retrieve Instagram stories');
+    }
+  }
+
+  private commentMutationUrl(host: string, path: string): string {
+    if (!['graph.facebook.com', 'graph.instagram.com'].includes(host)) {
+      throw new CommentAutomationDeliveryError('rejected');
+    }
+    return metaGraphUrl(host) + '/' + path;
+  }
+
+  private async sendCommentMutation(
+    url: string,
+    token: string,
+    payload: Record<string, unknown>,
+    idField: 'id' | 'message_id'
+  ): Promise<Record<string, string>> {
+    try {
+      // Meta has no idempotency key: a timeout or malformed success must never be retried.
+      const response = await ssrfSafeFetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + token.split('___')[0],
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(25000),
+        redirect: 'error',
+      });
+      const body = await response.json().catch(() => undefined);
+      if (!response.ok || body?.error) {
+        throw new CommentAutomationDeliveryError(
+          response.status >= 400 && response.status < 500 && body?.error
+            ? 'rejected'
+            : 'unknown'
+        );
+      }
+      if (typeof body?.[idField] !== 'string' || !body[idField]) {
+        throw new CommentAutomationDeliveryError('unknown');
+      }
+      return body;
+    } catch (error) {
+      if (error instanceof CommentAutomationDeliveryError) throw error;
+      throw new CommentAutomationDeliveryError('unknown');
+    }
   }
 }

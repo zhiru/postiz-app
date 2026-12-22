@@ -1,3 +1,4 @@
+import { SkipProfileAccess } from '@gitroom/nestjs-libraries/services/auth/profile-access/profile-access.decorators';
 import {
   Body,
   Controller,
@@ -77,6 +78,7 @@ export class UsersController {
     private _abuseGuardService: AbuseGuardService
   ) {}
 
+  @SkipProfileAccess()
   @Get('/self')
   async getSelf(
     @GetUserFromRequest() user: User,
@@ -634,6 +636,7 @@ export class UsersController {
     return this._authService.previewInviteLink(user, org);
   }
 
+  @SkipProfileAccess()
   @Get('/organizations')
   async getOrgs(@GetUserFromRequest() user: User) {
     // The organization switcher needs an id, a name and the member's role, and
@@ -647,6 +650,7 @@ export class UsersController {
       .map(({ id, name, users }) => ({ id, name, users }));
   }
 
+  @SkipProfileAccess()
   @Post('/change-org')
   changeOrg(
     @Body('id') id: string,

@@ -3,9 +3,27 @@ import {
   Prisma,
   PrismaClient,
 } from '@gitroom/nestjs-libraries/database/prisma/generated/client';
+import { EncryptionService } from '@gitroom/nestjs-libraries/crypto/encryption.service';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { AuthService } from '@gitroom/helpers/auth/auth.service';
 import { isIntegrationTokenEncryptionEnabled } from '@gitroom/helpers/utils/integration.token.encryption.enabled';
+
+const legacyMaliEncryption = new EncryptionService();
+
+export function readStoredIntegrationToken(value: string): string {
+  if (!AuthService.isEncryptedToken(value)) return value;
+
+  const encoded = value.slice('enc:v1:'.length);
+  const raw = Buffer.from(encoded, 'base64');
+  if (raw.length > 29 && raw[0] === 1) {
+    try {
+      return legacyMaliEncryption.decryptAuthenticated(encoded);
+    } catch {
+      // A PostQueen nonce can also start with 1. Verify its tag normally.
+    }
+  }
+  return AuthService.decryptToken(value);
+}
 
 const TOKEN_FIELDS = ['token', 'refreshToken'] as const;
 
@@ -74,12 +92,12 @@ const integrationTokenEncryption = Prisma.defineExtension({
     integration: {
       token: {
         needs: { token: true },
-        compute: ({ token }) => AuthService.decryptToken(token),
+        compute: ({ token }) => readStoredIntegrationToken(token),
       },
       refreshToken: {
         needs: { refreshToken: true },
         compute: ({ refreshToken }) =>
-          refreshToken ? AuthService.decryptToken(refreshToken) : refreshToken,
+          refreshToken ? readStoredIntegrationToken(refreshToken) : refreshToken,
       },
     },
   },

@@ -1,3 +1,21 @@
+import { NeuralTalkPublishService } from '@gitroom/nestjs-libraries/integrations/neuraltalk.publish.service';
+import { NeuralTalkDeliveryService } from '@gitroom/nestjs-libraries/integrations/neuraltalk.delivery.service';
+import { ProfileRepository } from '@gitroom/nestjs-libraries/database/prisma/profiles/profile.repository';
+import { ProfileService } from '@gitroom/nestjs-libraries/database/prisma/profiles/profile.service';
+import { FlowsService } from '@gitroom/nestjs-libraries/database/prisma/flows/flows.service';
+import { FlowsRepository } from '@gitroom/nestjs-libraries/database/prisma/flows/flows.repository';
+import { UnmatchedCommentService } from '@gitroom/nestjs-libraries/database/prisma/flows/unmatched-comment.service';
+import { AutomationDeliveryService } from '@gitroom/nestjs-libraries/database/prisma/flows/automation-delivery.service';
+import { FlowMessageService } from '@gitroom/nestjs-libraries/database/prisma/flows/flow-message.service';
+import { CredentialService } from '@gitroom/nestjs-libraries/database/prisma/credentials/credential.service';
+import { CredentialRepository } from '@gitroom/nestjs-libraries/database/prisma/credentials/credential.repository';
+import { StatusEventService } from '@gitroom/nestjs-libraries/database/prisma/status/status-event.service';
+import { StatusEventRepository } from '@gitroom/nestjs-libraries/database/prisma/status/status-event.repository';
+import { EncryptionService } from '@gitroom/nestjs-libraries/crypto/encryption.service';
+import { InstagramMessagingService } from '@gitroom/nestjs-libraries/integrations/social/instagram-messaging.service';
+import { InstagramProvider } from "@gitroom/nestjs-libraries/integrations/social/instagram.provider";
+import { NEURALTALK_DELIVERY_STORE, NeuralTalkProvider } from '@gitroom/nestjs-libraries/integrations/social/neuraltalk.provider';
+import { NeuralTalkConnectionService } from '@gitroom/nestjs-libraries/integrations/neuraltalk.connection.service';
 import { Global, Module } from '@nestjs/common';
 import { PrismaRepository, PrismaService, PrismaTransaction } from './prisma.service';
 import { OrganizationRepository } from '@gitroom/nestjs-libraries/database/prisma/organizations/organization.repository';
@@ -79,6 +97,26 @@ import { AutomationService } from '@gitroom/nestjs-libraries/database/prisma/aut
   controllers: [],
   providers: [
     PrismaService,
+    ProfileRepository,
+    ProfileService,
+    FlowsService,
+    FlowsRepository,
+    UnmatchedCommentService,
+    AutomationDeliveryService,
+    FlowMessageService,
+    CredentialService,
+    CredentialRepository,
+    StatusEventService,
+    StatusEventRepository,
+    EncryptionService,
+    InstagramMessagingService,
+    InstagramProvider,
+    NeuralTalkProvider,
+    NeuralTalkConnectionService,
+    NeuralTalkDeliveryService,
+    NeuralTalkPublishService,
+    { provide: NEURALTALK_DELIVERY_STORE, useExisting: NeuralTalkDeliveryService },
+
     PrismaRepository,
     PrismaTransaction,
     UsersService,
