@@ -431,3 +431,37 @@ test('TikTok 401 distinguishes missing scopes from expired credentials without l
     assert.deepEqual(out, { state, checkedAt: out.checkedAt });
   }
 });
+
+test('optional Google public certificates only use the fixed private GET route', async () => {
+  const dir = mkdtempSync('/tmp/pilot-keys-');
+  const socketPath = dir + '/service';
+  let calls = 0;
+  const server = serve(reader([]), async () => {
+    calls++;
+    return { example: 'public certificate' };
+  });
+  await new Promise((resolve) => server.listen(socketPath, resolve));
+  function send(method, url) {
+    return new Promise((resolve, reject) => {
+      const req = http.request({ socketPath, method, path: url, agent: false },
+        (res) => {
+          let text = '';
+          res.setEncoding('utf8');
+          res.on('data', (data) => { text += data; });
+          res.on('end', () => resolve([res.statusCode, text]));
+        });
+      req.on('error', reject);
+      req.end();
+    });
+  }
+  try {
+    const path = '/public/google-certs';
+    assert.deepEqual(await send('GET', path), [200, '{"example":"public certificate"}']);
+    assert.deepEqual(await send('GET', path + '?other'), [404, '']);
+    assert.deepEqual(await send('POST', path), [405, '']);
+    assert.equal(calls, 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    rmdirSync(dir);
+  }
+});

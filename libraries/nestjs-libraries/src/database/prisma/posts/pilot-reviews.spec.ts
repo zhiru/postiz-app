@@ -179,6 +179,23 @@ describe('PostQueen pilot review', () => {
     assert.deepEqual(batch.posts.map((p) => p.id), [post.id]);
   });
 
+  it('exposes only a local cover from the same pilot as the reel', async () => {
+    const { get, post } = sandbox(true);
+    assert.equal((await get()).media[0].thumbnail, '/uploads/pilot/capa.jpg');
+    for (const [thumbnail, expected] of [
+      ['/uploads/pilot/capa.jpg', '/uploads/pilot/capa.jpg'],
+      ['/uploads/pilot/brand-another-01.jpg', undefined],
+      ['/uploads/pilot/not-a-cover.mp4', undefined],
+      ['https://other.example/uploads/pilot/capa.jpg', undefined],
+    ]) {
+      const [video] = JSON.parse(post.image);
+      post.image = JSON.stringify([{ ...video, thumbnail }]);
+      const { media } = await get();
+      assert.equal(media[0].path, '/uploads/pilot/reel.mp4');
+      assert.equal(Reflect.get(media[0], 'thumbnail'), expected);
+    }
+  });
+
   it('accepts a native upload URL only on this pilot and returns its local path', async () => {
     const previous = process.env.FRONTEND_URL;
     try {

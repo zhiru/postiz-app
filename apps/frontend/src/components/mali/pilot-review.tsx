@@ -1,8 +1,8 @@
 'use client';
 
-import { useRef, useState, useEffect } from 'react';
+import { useRef, useState, useEffect, useMemo } from 'react';
 import useSWR from 'swr';
-import { Link2 } from 'lucide-react';
+import { ImageIcon, Link2 } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { useT } from '@gitroom/react/translation/get.transation.service.client';
@@ -29,7 +29,7 @@ type Draft = {
   canSimulate: boolean;
   title: string;
   channel: string;
-  media: { path: string; alt: string }[];
+  media: { path: string; alt: string; thumbnail?: string }[];
   decision: Kind | 'PENDING';
   simulatedFor: string | null;
   history: {
@@ -82,6 +82,13 @@ function usePilot(profileId?: string) {
     },
   );
 }
+
+const dayLabel = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo', dateStyle: 'short',
+});
+const hourLabel = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
 
 const formatDate = (v: string) =>
   new Intl.DateTimeFormat('pt-BR', {
@@ -169,6 +176,21 @@ function BrandReviews({ brand, brands }: { brand?: PilotBrand; brands?: PilotBra
   const selected =
     wanted === null ? 0 : (data?.posts.findIndex((p) => p.id === wanted) ?? -1);
   const active = data?.posts[selected];
+  // Keep indexes in the original result, including when opening a shared link.
+  const days = useMemo(() => {
+    const byDate = new Map<string, number[]>();
+    data?.posts.forEach((post, index) => {
+      const day = dayLabel.format(new Date(post.date));
+      const group = byDate.get(day);
+      if (group) group.push(index);
+      else byDate.set(day, [index]);
+    });
+    return Array.from(byDate, ([id, indexes]) => ({ id, name: id, indexes }));
+  }, [data?.posts]);
+  const dayIndex = active
+    ? days.findIndex((day) => day.indexes.includes(selected))
+    : 0;
+  const day = days[dayIndex];
   const [notice, setNotice] = useState('');
   function select(idx: number) {
     const id = data?.posts[idx]?.id;
@@ -256,23 +278,62 @@ function BrandReviews({ brand, brands }: { brand?: PilotBrand; brands?: PilotBra
               : t('mp_empty', 'No drafts for this profile.')}
           </p>
         )}
-        {data && data.posts.length > 0 && (
+        {data && day && (
           <>
+            {days.length > 1 && (
+              <div className={s.days}>
+                <button
+                  type="button"
+                  aria-label={t('previous_day', 'Previous day')}
+                  disabled={dayIndex === 0}
+                  onClick={() => select(days[dayIndex - 1].indexes[0])}
+                >
+                  <ChevronLeftIcon size={18} />
+                </button>
+                <Pick
+                  compact
+                  label={t('date', 'Date')}
+                  options={days}
+                  value={day.id}
+                  onChange={(id) => {
+                    const next = days.find((d) => d.id === id);
+                    if (next && next !== day) select(next.indexes[0]);
+                  }}
+                />
+                <button
+                  type="button"
+                  aria-label={t('next_day', 'Next day')}
+                  disabled={dayIndex === days.length - 1}
+                  onClick={() => select(days[dayIndex + 1].indexes[0])}
+                >
+                  <ChevronRightIcon size={18} />
+                </button>
+              </div>
+            )}
             <div
               className={s.tabs}
               role="group"
               aria-label={t('mp_parts', 'Pilot drafts')}
             >
-              {data.posts.map((post, i) => {
+              {day.indexes.map((i) => {
+                const post = data.posts[i];
+                const photo = post.media.length === 1 && !post.media[0].path.endsWith('.mp4');
                 const reel = post.media[0].path.endsWith('.mp4');
                 return (
                   <button
                     key={post.id}
+                    type="button"
+                    title={post.title}
                     onClick={() => select(i)}
                     aria-pressed={selected === i}
                   >
-                    <Mark name={reel ? 'reel' : 'stack'} />
-                    {reel ? 'Reel' : t('mp_carousel', 'Carousel')}
+                    {photo ? <ImageIcon size={18} aria-hidden="true" /> : (
+                      <Mark name={reel ? 'reel' : 'stack'} />
+                    )}
+                    <span>
+                      {reel ? 'Reel' : photo ? t('ms_image', 'Image') : t('mp_carousel', 'Carousel')}
+                      <time dateTime={post.date}>{hourLabel.format(new Date(post.date))}</time>
+                    </span>
                     {post.decision === 'APPROVAL' && (
                       <CheckmarkIcon size={15} />
                     )}
@@ -305,7 +366,7 @@ function BrandReviews({ brand, brands }: { brand?: PilotBrand; brands?: PilotBra
           </>
         )}
         <p className={s.foot}>
-          PostQueen {process.env.NEXT_PUBLIC_APP_VERSION} ·{' '}
+          Mali Posts {process.env.NEXT_PUBLIC_APP_VERSION} ·{' '}
           {t('mp_private', 'Private review')}
         </p>
       </div>
@@ -350,7 +411,7 @@ function DraftCard({
   const profileId = brand?.id;
   const source = p.media[0].path;
   const video = source.endsWith('.mp4');
-  const originalReel = source === '/uploads/pilot/reel.mp4';
+  const poster = p.media[0].thumbnail;
   const time = formatDate(p.date);
   const labels: Record<Kind, string> = {
     CHANGE_REQUEST: t('mp_request', 'Request changes'),
@@ -494,8 +555,8 @@ function DraftCard({
             controls
             playsInline
             preload="metadata"
-            src={originalReel ? source : source + '#t=0.001'}
-            poster={originalReel ? '/uploads/pilot/capa.jpg' : undefined}
+            src={poster ? source : source + '#t=0.001'}
+            poster={poster}
             aria-label={p.title}
             onError={() => setFailed(true)}
           />

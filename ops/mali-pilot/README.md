@@ -21,3 +21,23 @@ For TikTok, use a separate sandbox with only `user.info.basic`, `user.info.profi
 The reader coalesces concurrent checks. It caches normal results for two minutes, rate limits for fifteen minutes and paid requests for a day in memory. X lookups require explicit confirmation when there is no cached result. Recreating the reader clears this cache. Never use a paid connection for automated probes.
 
 For a credential change, replace the encrypted manifest and key together through the trusted provisioner and recreate the reader. To disable network reads, return to the base Compose configuration, recreate only the backend without the socket, then stop the isolated reader. Do not revoke shared credentials. Local media and simulated reviews work independently of the reader.
+
+## Optional sign-in with existing identities
+
+Keep the two original pilot member IDs and role assignments. For email sign-in,
+set PILOT_EMAIL_MAP on the gateway to the path of a private, read-only JSON file
+mapping each configured reviewer alias to the corresponding lowercase email.
+The default without that file is the original fixture-only login. Import local
+password verifiers through a trusted operator on the host. Keep provider
+identities attached to the matching account. Do not copy sessions or admin flags.
+
+For Google sign-in, register the public HTTPS origin in the web client. Configure
+PILOT_GOOGLE_CLIENT_ID with its public identifier on the gateway and backend,
+PILOT_GOOGLE_REVIEWER with the existing pilot user ID on the backend, and
+PILOT_GOOGLE_CERTS=true on the isolated reader. Keep the account reader, local
+studio and simulation switches enabled. The reader retrieves public signing
+certificates only for this flow. The backend validates the Google signature,
+audience, issuer, expiry, one-time challenge, verified email and existing subject.
+It never creates accounts. The Google script runs on a dedicated page separate
+from the password form. Verify individual logins and the original roles, keep
+registration closed, and confirm the queues remain empty before switching hosts.

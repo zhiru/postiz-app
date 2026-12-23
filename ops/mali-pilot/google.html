@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex,nofollow,noarchive" />
+    <title>Entrar com Google · Mali Posts</title>
+    <link rel="icon" href="/branding/mali-icon.svg" />
+    <style>
+      body { margin: 0; background: #f5f7fb; color: #12203a; font: 16px/1.5 system-ui,sans-serif; display: grid; place-items: center; min-height: 100dvh }
+      main { width: min(420px, calc(100% - 28px)); box-sizing: border-box; background: white; padding: clamp(18px, 6vw, 32px); border: 1px solid #dce2eb; border-radius: 24px; text-align: center }
+      h1 { margin: 6px 0; font-size: 25px }
+      p { color: #495a74; margin: 0 auto 22px }
+      a { color: #154fd6; display: inline-block; margin-top: 20px; padding: 10px }
+      #login { display: flex; justify-content: center; min-height: 44px }
+      a:focus-visible { outline: 3px solid #327cff; outline-offset: 2px }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img width="42" height="42" alt="" src="/branding/mali-icon.svg" />
+      <h1>Mali Posts</h1>
+      <p>Escolha a conta do Google vinculada ao seu acesso de teste.</p>
+      <div id="login" aria-live="polite">Carregando o acesso do Google…</div>
+      <form method="post">
+        <input type="hidden" name="nonce" value="{{nonce}}" />
+        <input type="hidden" name="credential" />
+      </form>
+      <a href="/entrar{{query}}">Voltar ao login</a>
+    </main>
+    <script nonce="{{script}}">
+      const box = document.getElementById("login");
+      const load = document.createElement("script");
+      load.src = "https://accounts.google.com/gsi/client";
+      load.onerror = () => { box.textContent = "Não foi possível carregar o Google. Volte ao login e tente novamente."; };
+      load.onload = () => {
+        google.accounts.id.initialize({
+          client_id: "{{client}}",
+          nonce: "{{nonce}}",
+          auto_select: false,
+          callback: ({credential}) => {
+            const form = document.forms[0];
+            form.elements.credential.value = credential;
+            form.requestSubmit();
+          }
+        });
+        box.textContent = "";
+        google.accounts.id.renderButton(box, {locale: "pt-BR", size: "large", shape: "pill"});
+      };
+      document.head.append(load);
+    </script>
+  </body>
+</html>

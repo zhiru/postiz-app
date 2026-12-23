@@ -122,19 +122,44 @@
   color: var(--muted);
   font-size: 14px;
 }
+.days {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  gap: 8px;
+  max-width: 380px;
+  margin-bottom: 12px;
+  align-items: center;
+}
+.days button {
+  border: 1px solid var(--border);
+  background: var(--inner);
+}
+.days button:not(:disabled):hover {
+  color: var(--brandHover);
+}
 .tabs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
+  max-width: 100%;
   gap: 4px;
   background: var(--third);
   padding: 4px;
   border: 1px solid var(--border);
   border-radius: 15px;
   margin-bottom: 16px;
-  width: fit-content;
+  width: 100%;
+}
+.tabs time {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
 }
 .tabs button {
-  min-width: 150px;
-  padding: 0 15px;
-  min-height: 42px;
+  min-width: 0;
+  padding: 7px 4px;
+  min-height: 50px;
   position: relative;
 }
 .tabs button[aria-pressed='true'] {
@@ -446,13 +471,11 @@ span.avatar {
     font-size: 13px;
   }
   .tabs {
-    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     margin-bottom: 10px;
   }
   .tabs button {
-    flex: 1;
-    min-width: 0;
-    min-height: 42px;
+    gap: 5px;
   }
   .grid {
     display: block;

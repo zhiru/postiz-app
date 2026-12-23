@@ -58,20 +58,27 @@ function media(p: PilotDraft, profileId: string) {
 
   // Native uploads use absolute URLs. Older pilots stored the same local path.
   const origin = process.env.FRONTEND_URL;
+  const local = (raw: unknown) =>
+    origin && typeof raw === 'string' && raw.startsWith(origin + '/')
+      ? raw.slice(origin.length)
+      : raw;
   return files.map(
-    (item: { path: string; alt?: string; durationSeconds?: number }) => {
-      const raw = item?.path;
-      const path =
-        origin && typeof raw === 'string' && raw.startsWith(origin + '/')
-          ? raw.slice(origin.length)
-          : raw;
+    (item: { path: string; alt?: string; durationSeconds?: number; thumbnail?: string }) => {
+      const path = local(item?.path);
       if (
         typeof path !== 'string' ||
         !pilotAsset(path, profileId)
       ) {
         throw new BadRequestException('Revise a mídia do rascunho.');
       }
+      const cover = local(item.thumbnail) ??
+        (path === '/uploads/pilot/reel.mp4' ? '/uploads/pilot/capa.jpg' : undefined);
       return {
+        thumbnail:
+          path.endsWith('.mp4') && typeof cover === 'string' &&
+          /\.(jpg|png)$/.test(cover) && pilotAsset(cover, profileId)
+            ? cover
+            : undefined,
         durationSeconds: item.durationSeconds,
         path,
         alt: item.alt || p.title,

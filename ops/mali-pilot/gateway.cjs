@@ -16,6 +16,20 @@ if (
   throw Error("Missing pilot settings");
 const reviewers = require("./reviewers.cjs");
 const login = readFileSync(join(__dirname, "login.html"), "utf8");
+// The private alias mapping is never embedded in a page or client bundle.
+const aliases = process.env.PILOT_EMAIL_MAP
+  ? JSON.parse(readFileSync(process.env.PILOT_EMAIL_MAP, "utf8"))
+  : Object.fromEntries(reviewers.map((id) => [id, id + "@pilot.invalid"]));
+const addresses = reviewers.map((id) => aliases[id]);
+if (new Set(addresses).size !== reviewers.length ||
+    !addresses.every((v) => typeof v === "string" && /^[^@\s]+@[^@\s]+$/.test(v) && v === v.toLowerCase()))
+  throw Error("Invalid reviewer settings");
+const googleClient = process.env.PILOT_GOOGLE_CLIENT_ID;
+if (googleClient && !/^[0-9]+-[a-z0-9_-]+\.apps\.googleusercontent\.com$/.test(googleClient))
+  throw Error("Invalid sign-in settings");
+const googlePage = googleClient && readFileSync(join(__dirname, "google.html"), "utf8");
+const googleNonce = "__Host-pilot-google";
+const challenges = new Map();
 const sessions = new Map();
 const lifetime = 7 * 86400;
 const name = "__Host-pq-studio";
@@ -29,6 +43,9 @@ function enter(res, query, status = 200, message = "") {
     res,
     status,
     login
+      .replace("<!--google-->", googlePage
+        ? '<a class="google" href="/entrar/google' + query.replaceAll("&", "&amp;") + '">Entrar com Google</a>'
+        : "")
       .replace(
         'action="/entrar"',
         'action="/entrar' + query.replaceAll("&", "&amp;") + '"',
@@ -64,7 +81,33 @@ async function collect(req, max) {
   }
   return Buffer.concat(chunks);
 }
-async function identify(req, res, target, query) {
+function challenge(req, res, query) {
+  const current = readCookie(req, googleNonce);
+  const browser = /^[a-f0-9]{64}$/.test(current || "")
+    ? current
+    : randomBytes(32).toString("hex");
+  const nonce = randomBytes(32).toString("hex");
+  const script = randomBytes(24).toString("base64");
+  const now = Date.now();
+  // Each tab gets a different challenge bound to the same HttpOnly cookie.
+  for (const [key, entry] of challenges) if (entry.until <= now) challenges.delete(key);
+  if (challenges.size >= 256) challenges.delete(challenges.keys().next().value);
+  challenges.set(nonce, { browser, until: now + 300000 });
+  res.setHeader("Set-Cookie",
+    googleNonce + "=" + browser + "; Path=/; Max-Age=300; Secure; HttpOnly; SameSite=Lax");
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Content-Security-Policy",
+    "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; " +
+    "img-src 'self' data: https://accounts.google.com; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; " +
+    "frame-src https://accounts.google.com/gsi/; connect-src https://accounts.google.com/gsi/; " +
+    "script-src 'nonce-" + script + "' https://accounts.google.com/gsi/client");
+  return send(res, 200, googlePage
+    .replace("{{script}}", script).replace("{{client}}", googleClient)
+    .replaceAll("{{nonce}}", nonce).replace("{{query}}", query.replaceAll("&", "&amp;")),
+    "text/html; charset=utf-8");
+}
+async function identify(req, res, target, query, google = false) {
   if (
     !req.headers["content-type"]?.startsWith(
       "application/x-www-form-urlencoded",
@@ -81,25 +124,38 @@ async function identify(req, res, target, query) {
       "Muitas tentativas. Aguarde um minuto e tente de novo.",
     );
   attempts.push(now);
-  const form = new URLSearchParams((await collect(req, 2048)).toString("utf8"));
-  const alias = form.get("user")?.trim().toLowerCase();
-  const password = form.get("pass");
-  const denied = () =>
-    enter(res, query, 401, "Confira o usuário e a senha de teste.");
-  if (!reviewers.includes(alias) || !password || password.length > 128)
-    return denied();
-  const auth = await fetch("http://backend:3000/auth/login", {
+  const form = new URLSearchParams((await collect(req, google ? 10000 : 2048)).toString("utf8"));
+  const denied = () => enter(res, query, 401, google
+    ? "Não foi possível confirmar esta conta do Google. Confira a conta e tente novamente."
+    : "Confira o e-mail ou usuário e a senha.");
+  let body;
+  if (google) {
+    const nonce = form.get("nonce");
+    const entry = challenges.get(nonce);
+    const credential = form.get("credential");
+    if (!googleClient || !entry || entry.until <= now ||
+        entry.browser !== readCookie(req, googleNonce)) return denied();
+    challenges.delete(nonce);
+    if (!credential || credential.length > 8192) return denied();
+    body = { nonce, credential };
+  } else {
+    const user = form.get("user")?.trim().toLowerCase();
+    const email = reviewers.includes(user) ? aliases[user] : user;
+    const password = form.get("pass");
+    if (!addresses.includes(email) || !password || password.length > 128)
+      return denied();
+    body = { email, password, provider: "LOCAL" };
+  }
+  const auth = await fetch(google
+    ? "http://backend:3000/auth/pilot/google"
+    : "http://backend:3000/auth/login", {
     method: "POST",
     headers: {
       "content-type": "application/json",
       origin,
       "user-agent": "Mali pilot",
     },
-    body: JSON.stringify({
-      email: alias + "@pilot.invalid",
-      password,
-      provider: "LOCAL",
-    }),
+    body: JSON.stringify(body),
     redirect: "error",
     signal: AbortSignal.timeout(12000),
   });
@@ -228,7 +284,7 @@ function targetAfterLogin(url) {
   }
   const shortPost = url.pathname.match(/^\/p\/([\w-]+)$/)?.[1];
   const pilot = !!shortPost || url.pathname === "/piloto" ||
-    (url.pathname === "/entrar" && url.searchParams.get("ir") === "piloto");
+    (["/entrar", "/entrar/google"].includes(url.pathname) && url.searchParams.get("ir") === "piloto");
   if (pilot && url.searchParams.has("marca")) {
     const brand = url.searchParams.get("marca");
     const post = shortPost ?? url.searchParams.get("post");
@@ -599,6 +655,12 @@ async function serve(req, res) {
   const valid = session?.until > Date.now();
   const requestedTarget = targetAfterLogin(url);
   const query = loginQuery(url);
+  if (path === "/entrar/google" && googlePage) {
+    if (read && valid) return redirect(res, requestedTarget);
+    if (req.method === "GET") return challenge(req, res, query);
+    if (req.method === "POST") return identify(req, res, requestedTarget, query, true);
+    return refuse(res);
+  }
   if (path === "/entrar") {
     if (read && valid) return redirect(res, requestedTarget);
     return read

@@ -284,7 +284,7 @@ function unseal(key, blob) {
     Buffer.concat([cipher.update(blob.subarray(12, -16)), cipher.final()]),
   );
 }
-function serve(read) {
+function serve(read, certificates) {
   return http.createServer(
     { requestTimeout: 20000, headersTimeout: 5000, maxHeaderSize: 2048 },
     async (req, res) => {
@@ -297,6 +297,11 @@ function serve(read) {
         return res.writeHead(405).end();
       if (req.url === '/ready') return res.writeHead(204).end();
       try {
+        if (certificates && req.url === '/public/google-certs') {
+          const keys = await certificates();
+          return res.writeHead(200, { 'Content-Type': 'application/json' })
+            .end(JSON.stringify(keys));
+        }
         const data = await read(req.url, req.headers['x-allow-cost'] === '1');
         if (!data) return res.writeHead(404).end();
         res
@@ -315,7 +320,14 @@ if (require.main === module) {
       fs.readFileSync('/run/read-key'),
       fs.readFileSync('/run/read-accounts'),
     );
-    const server = serve(reader(accounts));
+    let certificates;
+    if (process.env.PILOT_GOOGLE_CERTS === 'true') {
+      // The library fetches Google's fixed public endpoint and honors its cache TTL.
+      const { OAuth2Client } = require('google-auth-library');
+      const client = new OAuth2Client();
+      certificates = async () => (await client.getFederatedSignonCertsAsync()).certs;
+    }
+    const server = serve(reader(accounts), certificates);
     const old = fs.lstatSync(socketPath, { throwIfNoEntry: false });
     if (old) {
       assert(old.isSocket() && old.uid === process.getuid());

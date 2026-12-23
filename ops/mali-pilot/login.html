@@ -9,7 +9,7 @@
     <meta name="robots" content="noindex,nofollow,noarchive" />
     <meta name="theme-color" content="#f6f8fc" />
     <link rel="icon" href="/branding/mali-icon.svg" />
-    <title>PostQueen · Homologação</title>
+    <title>Mali Posts · Homologação</title>
     <style>
       * {
         box-sizing: border-box;
@@ -104,6 +104,19 @@
       button:hover {
         background: #1242b6;
       }
+      .google {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        margin-top: 12px;
+        min-height: 48px;
+        font-weight: 600;
+        color: #12203a;
+        text-decoration: none;
+        border-radius: 12px;
+        border: 1px solid #b9c4d3;
+      }
+      .google:hover { background: #f5f7fb; }
       :focus-visible {
         outline: 3px solid #327cff;
         outline-offset: 3px;
@@ -143,23 +156,22 @@
             alt=""
           />Grupo Mali<small>Homologação</small>
         </header>
-        <h1>PostQueen</h1>
+        <h1>Mali Posts</h1>
         <p>
-          Explore o calendário, o editor e as aprovações. Use o mesmo acesso do
-          piloto.
+          Entre para revisar as publicações da sua marca.
         </p>
         <form method="post" action="/entrar">
-          <label for="user">Usuário</label>
+          <label for="user">E-mail ou usuário</label>
           <input
             id="user"
             name="user"
             autocomplete="username"
             autocapitalize="none"
             spellcheck="false"
-            maxlength="48"
+            maxlength="254"
             required
           />
-          <label for="pass">Senha de teste</label>
+          <label for="pass">Senha</label>
           <input
             type="password"
             id="pass"
@@ -177,6 +189,7 @@
             >Entrar
           </button>
         </form>
+        <!--google-->
       </article>
       <aside>
         <svg viewBox="0 0 24 24" aria-hidden="true">
