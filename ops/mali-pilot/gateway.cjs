@@ -29,6 +29,9 @@ if (googleClient && !/^[0-9]+-[a-z0-9_-]+\.apps\.googleusercontent\.com$/.test(g
   throw Error("Invalid sign-in settings");
 const googlePage = googleClient && readFileSync(join(__dirname, "google.html"), "utf8");
 const googleNonce = "__Host-pilot-google";
+const sso = process.env.PILOT_MALI_SSO === "true" ? require("./sso.cjs") : null;
+if (sso && origin !== sso.origin) throw Error("Incorrect sign-in origin");
+const ssoRequests = sso?.challenges();
 const challenges = new Map();
 const sessions = new Map();
 const lifetime = 7 * 86400;
@@ -39,10 +42,19 @@ function send(res, status, body = "", type = "text/plain; charset=utf-8") {
   res.end(body);
 }
 function enter(res, query, status = 200, message = "") {
+  // Allow the same-origin password form to work after a failed SSO return.
+  res.setHeader("Referrer-Policy", "same-origin");
   return send(
     res,
     status,
     login
+      .replace("<!--mali-->", sso
+        ? '<a class="google mali" href="/entrar/mali' + query.replaceAll("&", "&amp;") +
+          '"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx="3"/>' +
+          '<path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></svg>Entrar com a conta Mali</a>' +
+          '<p class="hint">No primeiro acesso, use o Google corporativo.</p>' +
+          '<div class="alternative">ou entre com sua senha</div>'
+        : "")
       .replace("<!--google-->", googlePage
         ? '<a class="google" href="/entrar/google' + query.replaceAll("&", "&amp;") + '">Entrar com Google</a>'
         : "")
@@ -146,9 +158,12 @@ async function identify(req, res, target, query, google = false) {
       return denied();
     body = { email, password, provider: "LOCAL" };
   }
-  const auth = await fetch(google
-    ? "http://backend:3000/auth/pilot/google"
-    : "http://backend:3000/auth/login", {
+  return signIn(res, target, query, denied, google ? "pilot/google" : "login", body);
+}
+
+async function signIn(res, target, query, denied, route, body) {
+  const now = Date.now();
+  const auth = await fetch("http://backend:3000/auth/" + route, {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -284,7 +299,7 @@ function targetAfterLogin(url) {
   }
   const shortPost = url.pathname.match(/^\/p\/([\w-]+)$/)?.[1];
   const pilot = !!shortPost || url.pathname === "/piloto" ||
-    (["/entrar", "/entrar/google"].includes(url.pathname) && url.searchParams.get("ir") === "piloto");
+    (["/entrar", "/entrar/google", "/entrar/mali"].includes(url.pathname) && url.searchParams.get("ir") === "piloto");
   if (pilot && url.searchParams.has("marca")) {
     const brand = url.searchParams.get("marca");
     const post = shortPost ?? url.searchParams.get("post");
@@ -634,6 +649,18 @@ async function serve(req, res) {
   const path = url.pathname;
   if (url.origin !== origin || /%(?:2f|5c|2e|25|00)/i.test(path))
     return send(res, 400);
+  if (sso && path === sso.callback) {
+    res.setHeader("Referrer-Policy", "no-referrer");
+    if (req.method !== "POST" || req.headers.origin !== sso.endpoint || url.search ||
+        req.headers["content-type"]?.split(";")[0].trim() !== "application/x-www-form-urlencoded")
+      return send(res, 403);
+    const params = new URLSearchParams((await collect(req, 10000)).toString("utf8"));
+    const entry = ssoRequests.consume(readCookie(req, sso.browserCookie), params);
+    const denied = () => enter(res, entry?.query || "", 401,
+      "Não foi possível confirmar sua conta Mali. Confira a conta escolhida ou entre com sua senha.");
+    if (!entry?.proof) return denied();
+    return signIn(res, entry.target, entry.query, denied, "pilot/sso", entry.proof);
+  }
   const read = req.method === "GET" || req.method === "HEAD";
   if (
     !read &&
@@ -655,6 +682,16 @@ async function serve(req, res) {
   const valid = session?.until > Date.now();
   const requestedTarget = targetAfterLogin(url);
   const query = loginQuery(url);
+  if (sso && path === "/entrar/mali") {
+    if (read && valid) return redirect(res, requestedTarget);
+    if (req.method !== "GET") return refuse(res);
+    const entry = ssoRequests.begin(readCookie(req, sso.browserCookie), requestedTarget, query);
+    if (!entry) return enter(res, query, 429, "Aguarde um instante e tente novamente.");
+    res.setHeader("Set-Cookie", sso.browserCookie + "=" + entry.browser +
+      "; Path=/; Max-Age=300; Secure; HttpOnly; SameSite=Lax");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    return redirect(res, entry.location);
+  }
   if (path === "/entrar/google" && googlePage) {
     if (read && valid) return redirect(res, requestedTarget);
     if (req.method === "GET") return challenge(req, res, query);

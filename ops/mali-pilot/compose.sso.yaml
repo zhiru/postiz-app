@@ -1,0 +1,25 @@
+# Optional overlay, after compose.reader.yaml. Requires a separately enrolled OIDC client.
+services:
+  gateway:
+    environment:
+      PILOT_MALI_SSO: "true"
+  reader:
+    environment:
+      PILOT_MALI_SSO: "true"
+    volumes:
+      - type: bind
+        source: ./release/studio/sso.cjs
+        target: /app/sso.cjs
+        read_only: true
+        bind:
+          create_host_path: false
+  backend:
+    environment:
+      PILOT_MALI_SSO: "true"
+    volumes:
+      - type: bind
+        source: ./private/sso-members.json
+        target: /run/pilot-sso-members
+        read_only: true
+        bind:
+          create_host_path: false

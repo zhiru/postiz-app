@@ -284,11 +284,26 @@ function unseal(key, blob) {
     Buffer.concat([cipher.update(blob.subarray(12, -16)), cipher.final()]),
   );
 }
-function serve(read, certificates) {
+function serve(read, certificates, exchange) {
   return http.createServer(
     { requestTimeout: 20000, headersTimeout: 5000, maxHeaderSize: 2048 },
     async (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
+      if (exchange && req.method === 'POST' && req.url === '/identity/exchange') {
+        const size = Number(req.headers['content-length']);
+        if (req.headers['content-type'] !== 'application/json' || req.headers['transfer-encoding'] ||
+            !Number.isSafeInteger(size) || size < 1 || size > 10000) return res.writeHead(400).end();
+        try {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          const info = await exchange(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+          if (!info) return res.writeHead(401).end();
+          return res.writeHead(200, { 'Content-Type': 'application/json' })
+            .end(JSON.stringify({ sub: info.sub, email: info.email }));
+        } catch {
+          return res.writeHead(503).end();
+        }
+      }
       if (
         req.method !== 'GET' ||
         req.headers['content-length'] ||
@@ -327,7 +342,8 @@ if (require.main === module) {
       const client = new OAuth2Client();
       certificates = async () => (await client.getFederatedSignonCertsAsync()).certs;
     }
-    const server = serve(reader(accounts), certificates);
+    const exchange = process.env.PILOT_MALI_SSO === 'true' ? require('./sso.cjs').exchange : undefined;
+    const server = serve(reader(accounts), certificates, exchange);
     const old = fs.lstatSync(socketPath, { throwIfNoEntry: false });
     if (old) {
       assert(old.isSocket() && old.uid === process.getuid());

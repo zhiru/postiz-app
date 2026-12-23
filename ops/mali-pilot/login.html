@@ -117,6 +117,33 @@
         border: 1px solid #b9c4d3;
       }
       .google:hover { background: #f5f7fb; }
+      .mali {
+        gap: 0.5rem;
+        background: #eaf1ff;
+        border-color: #ccddff;
+        color: #1443a6;
+        text-align: center;
+        padding: 9px;
+      }
+      .mali:hover { background: #dae8ff; }
+      .hint, .alternative {
+        margin: 8px 0 0;
+        text-align: center;
+        font-size: 13px;
+        color: #495d7b;
+      }
+      .alternative {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 18px 0 14px;
+      }
+      .alternative::before, .alternative::after {
+        content: "";
+        height: 1px;
+        flex: 1;
+        background: #dbe3ef;
+      }
       :focus-visible {
         outline: 3px solid #327cff;
         outline-offset: 3px;
@@ -160,6 +187,8 @@
         <p>
           Entre para revisar as publicações da sua marca.
         </p>
+        <!--error-->
+        <!--mali-->
         <form method="post" action="/entrar">
           <label for="user">E-mail ou usuário</label>
           <input
@@ -180,7 +209,6 @@
             maxlength="128"
             required
           />
-          <!--error-->
           <button type="submit">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path

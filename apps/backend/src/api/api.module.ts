@@ -64,7 +64,7 @@ import { WalletProvider } from '@gitroom/backend/services/auth/providers/wallet.
 import { OauthProvider } from '@gitroom/backend/services/auth/providers/oauth.provider';
 import { StripeController } from '@gitroom/backend/api/routes/stripe.controller';
 
-import { PilotGoogleController } from './routes/pilot-google.controller';
+import { PilotGoogleController, pilotLoginEnabled } from './routes/pilot-google.controller';
 import { PilotReviewsController } from './routes/pilot-reviews.controller';
 import { PilotReviewsService } from '@gitroom/nestjs-libraries/database/prisma/posts/pilot-reviews.service';
 import { PilotReviewsRepository } from '@gitroom/nestjs-libraries/database/prisma/posts/pilot-reviews.repository';
@@ -119,9 +119,7 @@ const authenticatedController = [
         PaymentController,
         StripeController,
         AuthController,
-        ...(studio && process.env.MALI_CONNECTION_READER === 'true' &&
-        process.env.PILOT_GOOGLE_CLIENT_ID && process.env.PILOT_GOOGLE_REVIEWER
-          ? [PilotGoogleController] : []),
+        ...(studio && pilotLoginEnabled(process.env) ? [PilotGoogleController] : []),
         PublicController,
         MonitorController,
         EnterpriseController,

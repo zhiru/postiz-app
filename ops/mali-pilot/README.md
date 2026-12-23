@@ -41,3 +41,13 @@ audience, issuer, expiry, one-time challenge, verified email and existing subjec
 It never creates accounts. The Google script runs on a dedicated page separate
 from the password form. Verify individual logins and the original roles, keep
 registration closed, and confirm the queues remain empty before switching hosts.
+
+## Optional single sign-on
+
+Apply `compose.sso.yaml` after the reader overlay. The base stack keeps its existing sign-in methods. Install `sso.cjs` next to the gateway in the release directory and update the reader and API together. Register the public web client `mali-posts` with the issuer `https://login.grupomali.com.br/` and the one exact redirect URI `https://posts.grupomali.com.br/entrar/mali/retorno`. Require authorization code, PKCE S256, form_post and scopes `openid email`. Leave registration and social publishing disabled.
+
+The private file `private/sso-members.json` must be readable only by the backend account. Each array entry contains the exact issuer subject in `sub`, lower-case verified workspace address in `email`, existing pilot ID in `userId` and lower-case local address in `localEmail`. Confirm both identities and the intended owner before enrollment. Replace the binding and recreate the backend when the user changes. An unbound, deactivated, elevated or deleted user cannot enter. Changing an email requires a new review. The gateway never receives the provider tokens. Its five-minute challenge, cookie and intended destination are tied to the initiating browser. Sessions live in gateway memory. Recreating it signs reviewers out.
+
+The reader permits one additional socket operation for this flow, `POST /identity/exchange`. Only the fixed issuer can receive the authorization code and verifier. The reader checks the ID token against the issuer's signing keys and requires a matching verified subject from UserInfo. For a first login use Workspace and link secondary providers from the SSO account page. Login grants no social publishing rights.
+
+Run `node --test ops/mali-pilot/*.spec.cjs` and `pnpm exec tsx --test apps/backend/src/api/routes/pilot-google.spec.ts`. Verify the correct brand is retained, a missing browser cookie and replay fail, manual login remains available, and queues stay empty. To roll back, remove the SSO overlay and recreate just the reader, backend and gateway using the previous release. Keep the original domain and publishing controls in place.
