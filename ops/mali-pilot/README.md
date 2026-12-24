@@ -40,6 +40,17 @@ crawler preference, never an access control. Return identical notice
 content to visitors and validators. Never use the user agent to grant
 a session, API access, or media access.
 
+If Apache adds a site-wide `X-Robots-Tag`, include `meta-notices.conf`
+only in this pilot's TLS virtual host, after the default header rules.
+It removes both copies of the indexing hint for the validator's GET and
+HEAD requests to the two notices without a query string. Keep all
+authentication, cache and content security rules in place. Validate the
+configuration before a graceful reload. Compare the response bodies with
+and without the validator user agent. Only the validator should receive
+the notices without the indexing hint. Check that the hint remains on
+query strings, nested paths and sign-in pages, and for other agents.
+To roll back, remove the include and restore the host's prior robots policy.
+
 Compare the served file with the versioned copy after every host change.
 Check the notices in Meta's Sharing Debugger and the actual deletion URL
 field separately. A 200 in the origin log does not prove acceptance.
