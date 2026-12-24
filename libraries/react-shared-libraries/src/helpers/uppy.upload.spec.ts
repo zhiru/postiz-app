@@ -9,6 +9,28 @@ before(async () => {
   ({ WaitForMediaProcessing } = await import('./uppy.upload.ts'));
 });
 
+it('sends the active tab brand on local uploads, even with HTTP-only cookies', async () => {
+  const { getUppyUploadPlugin } = await import('./uppy.upload.ts');
+  const originalDocument = globalThis.document;
+  const originalWindow = globalThis.window;
+  let id: string | null = 'alpha';
+  try {
+    (globalThis as any).document = { cookie: '' };
+    (globalThis as any).window = {
+      sessionStorage: { getItem: (key: string) => key === 'maliActiveProfile' ? id : null },
+    };
+    const { options } = getUppyUploadPlugin('local', undefined, '/api') as any;
+    assert.deepEqual(options.headers(), { showprofile: 'alpha' });
+    id = 'beta';
+    assert.deepEqual(options.headers(), { showprofile: 'beta' });
+    id = null;
+    assert.deepEqual(options.headers(), {});
+  } finally {
+    (globalThis as any).window = originalWindow;
+    (globalThis as any).document = originalDocument;
+  }
+});
+
 const settle = (name: string, final: Record<string, unknown>) => {
   const notices: string[] = [];
   let file: any = { id: 'f1', response: { body: { id: 'media-1', name } } };

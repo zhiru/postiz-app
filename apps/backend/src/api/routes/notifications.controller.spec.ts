@@ -170,6 +170,28 @@ describe('GET /notifications/stream', () => {
     theirs.close();
   });
 
+  it('only asks a branded tab to reload its own list on a workspace event', () => {
+    const { res, written } = fakeResponse();
+    const before = process.env.MALI_COMPATIBILITY_PORT;
+    try {
+      process.env.MALI_COMPATIBILITY_PORT = 'true';
+      let deliver: any;
+      new NotificationsController({
+        subscribeLive: (_org: string, _user: string, listener: any) => {
+          deliver = listener.deliver;
+          return () => {};
+        },
+      }).stream({ id: 'org' }, { id: 'user' }, res);
+      deliver({ id: 'foreign', createdAt: new Date(), content: 'private notice', link: '/posts/other' });
+      assert.match(written.join(''), /event: resync/);
+      assert.doesNotMatch(written.join(''), /notification|foreign|private notice|other/);
+    } finally {
+      res.end();
+      if (before === undefined) delete process.env.MALI_COMPATIBILITY_PORT;
+      else process.env.MALI_COMPATIBILITY_PORT = before;
+    }
+  });
+
   // Held up on the way (Redis was away): the server's clock says so, so a
   // browser clock that is off cannot hide every toast.
   it('marks a notice handed over more than two minutes after it was made as late', () => {

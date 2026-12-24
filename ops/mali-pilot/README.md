@@ -2,6 +2,29 @@
 
 The base Compose stack stays offline. The optional `compose.reader.yaml` overlay grants outbound access only to a separate reader. It has no HTTP port, database connection or job queue. The backend sees a Unix socket and never receives provider credentials. Keep publishing and automation workers disabled. Never place live grants in the pilot application database.
 
+## Active brand in the workspace
+
+In compatibility mode the brand belongs to the tab. Only the profile picker and
+workspace administration need the full list of accessible profiles. Until a
+profile is resolved, the dashboard must not load its channels or content. The
+gateway refuses a missing selection on brand routes. The API verifies membership
+and organization before binding the profile to a request. Existing workspace
+administrator checks still apply. Workers and public review links keep their own
+authorization paths.
+
+Deploy the gateway, API and web build together. Keep the previous artifacts as a
+set for rollback. Restarting the pilot gateway expires its in-memory sessions.
+After signing in again, check two brands in separate tabs and an empty brand.
+Switch on the post list and verify the date stays, the old filters disappear,
+and a post from the previous brand is unavailable. Check the channel list,
+calendar, approval list and media library in each tab. A cached tab missing a
+selection must be reloaded. Do not send a test publication.
+
+The notification stream requests a refresh of the selected brand's inbox.
+Workspace notifications without an attributed profile are omitted from that
+inbox. The upstream last-read timestamp is still per user. Review attribution
+of background notifications before enabling production workers.
+
 ## Deployment
 
 1. Use an isolated pilot project with only approved test users. Match the backend and reader user IDs. Set the same Compose project name for the base file and override.

@@ -2188,11 +2188,11 @@ export class PostsService {
           const owned = (
             await this._mediaService.findOwnedMediaIds(orgId, unmatchedIds)
           ).map((row) => row.id);
-          const foreign = await this._mediaService.getMediaByIds(
+          const foreign = await this._mediaService.countExistingMediaIds(
             unmatchedIds.filter((id) => !owned.includes(id))
           );
 
-          if (foreign.length) {
+          if (foreign) {
             throw new BadRequestException('Media not found');
           }
         }

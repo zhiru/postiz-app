@@ -1,5 +1,6 @@
 import { Controller, Get, HttpException, Req, Res } from '@nestjs/common';
 import { Request, Response } from 'express';
+import { WorkspaceBrand } from '@gitroom/nestjs-libraries/services/auth/profile-access/profile-access.guard';
 import { GetUserFromRequest } from '@gitroom/nestjs-libraries/user/user.from.request';
 import { Organization, User } from '@gitroom/nestjs-libraries/database/prisma/generated/client';
 import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.request';
@@ -34,6 +35,7 @@ const LATE_MS = 2 * 60_000;
 @Controller('/notifications')
 export class NotificationsController {
   constructor(private _notificationsService: NotificationService) {}
+  @WorkspaceBrand()
   @Get('/')
   async mainPageList(
     @GetUserFromRequest() user: User,
@@ -50,6 +52,7 @@ export class NotificationsController {
    * page on another site, which GETs let through (the list itself is no use
    * to it: CORS keeps the answer from it).
    */
+  @WorkspaceBrand()
   @Get('/list')
   async notifications(
     @GetUserFromRequest() user: User,
@@ -93,13 +96,20 @@ export class NotificationsController {
       organization.id,
       user.id,
       {
-        deliver: (notification) =>
+        deliver: (notification) => {
+          // EventSource cannot send the tab's showprofile header. Ask the bell
+          // to re-read its scoped list instead of broadcasting workspace content.
+          if (process.env.MALI_COMPATIBILITY_PORT === 'true') {
+            send('resync', {});
+            return;
+          }
           send('notification', {
             ...notification,
             late:
               Date.now() - new Date(notification.createdAt).getTime() >
               LATE_MS,
-          }),
+          });
+        },
         resync: () => send('resync', {}),
         close: () => res.end(),
       }

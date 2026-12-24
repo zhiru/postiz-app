@@ -1,3 +1,4 @@
+import { WorkspaceBrand } from '@gitroom/nestjs-libraries/services/auth/profile-access/profile-access.guard';
 import {
   BadRequestException,
   Body,
@@ -43,6 +44,7 @@ import { PermissionsService } from '@gitroom/backend/services/auth/permissions/p
 import { AutomationService } from '@gitroom/nestjs-libraries/database/prisma/automations/automation.service';
 
 @ApiTags('Integrations')
+@WorkspaceBrand()
 @Controller('/integrations')
 export class IntegrationsController {
   constructor(

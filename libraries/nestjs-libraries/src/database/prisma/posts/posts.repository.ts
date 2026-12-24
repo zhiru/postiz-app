@@ -1,3 +1,4 @@
+import { brandConnect, brandFilter, brandPostFilter, postRelationFilter } from '../profiles/active-brand';
 import { PrismaTransaction } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { PrismaRepository } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { withPostChannelDisplayName } from '@gitroom/nestjs-libraries/database/prisma/integrations/channel.display.name';
@@ -192,7 +193,9 @@ export class PostsRepository {
   async getOldPosts(orgId: string, date: string) {
     const posts = await this._post.model.post.findMany({
       where: {
+        ...brandFilter(),
         integration: {
+          ...brandFilter(),
           refreshNeeded: false,
           inBetweenSteps: false,
           disabled: false,
@@ -231,6 +234,7 @@ export class PostsRepository {
   updateImages(id: string, images: string) {
     return this._post.model.post.update({
       where: {
+        ...brandPostFilter(),
         id,
       },
       data: {
@@ -242,6 +246,7 @@ export class PostsRepository {
   getPostUrls(orgId: string, ids: string[]) {
     return this._post.model.post.findMany({
       where: {
+        ...brandPostFilter(),
         organizationId: orgId,
         id: {
           in: ids,
@@ -260,6 +265,7 @@ export class PostsRepository {
     const endDate = dayjs.utc(query.endDate).toDate();
 
     const whereBase = {
+      ...brandFilter(),
       AND: [
         {
           OR: [
@@ -274,6 +280,7 @@ export class PostsRepository {
       // therefore dropped `deletedAt: null` and returned posts belonging to
       // channels the user had already disconnected. Merge, do not re-declare.
       integration: {
+        ...brandFilter(),
         providerIdentifier: { not: 'neuraltalk' },
         deletedAt: null as any,
         organizationId: orgId,
@@ -307,6 +314,7 @@ export class PostsRepository {
       tags: {
         where: {
           tag: {
+            ...brandFilter(),
             deletedAt: null as Date | null,
           },
         },
@@ -410,6 +418,7 @@ export class PostsRepository {
     const rows = await this._post.model.post.groupBy({
       by: ['state'],
       where: {
+        ...brandPostFilter(),
         organizationId: orgId,
         integrationId,
         deletedAt: null,
@@ -453,6 +462,7 @@ export class PostsRepository {
       (stateFilter === 'published' || stateFilter === 'all' ? 'desc' : 'asc');
 
     const where = {
+      ...brandFilter(),
       AND: [
         {
           OR: [
@@ -473,6 +483,7 @@ export class PostsRepository {
       intervalInDays: null as number | null,
 
       integration: {
+        ...brandFilter(),
         providerIdentifier: { not: 'neuraltalk' },
         deletedAt: null as any,
         organizationId: orgId,
@@ -513,6 +524,7 @@ export class PostsRepository {
           tags: {
             where: {
               tag: {
+                ...brandFilter(),
                 deletedAt: null,
               },
             },
@@ -567,6 +579,7 @@ export class PostsRepository {
       searchableText(p.content || '').includes(keywords);
 
     const filters = {
+      ...brandFilter(),
       organizationId: orgId,
       deletedAt: null as Date | null,
       ...(query.startDate || query.endDate
@@ -582,6 +595,7 @@ export class PostsRepository {
           }
         : {}),
       integration: {
+        ...brandFilter(),
         deletedAt: null as any,
         organizationId: orgId,
         ...(query.customer ? { customerId: query.customer } : {}),
@@ -702,6 +716,7 @@ export class PostsRepository {
     const roots = fresh.length
       ? await this._post.model.post.findMany({
           where: {
+            ...brandPostFilter(),
             organizationId: orgId,
             deletedAt: null,
             parentPostId: null,
@@ -730,6 +745,7 @@ export class PostsRepository {
             tags: {
               where: {
                 tag: {
+                  ...brandFilter(),
                   deletedAt: null,
                 },
               },
@@ -765,6 +781,7 @@ export class PostsRepository {
   async deletePost(orgId: string, group: string) {
     await this._post.model.post.updateMany({
       where: {
+        ...brandPostFilter(),
         organizationId: orgId,
         group,
       },
@@ -775,6 +792,7 @@ export class PostsRepository {
 
     return this._post.model.post.findFirst({
       where: {
+        ...brandPostFilter(),
         organizationId: orgId,
         group,
         parentPostId: null,
@@ -788,6 +806,7 @@ export class PostsRepository {
   getRootPostByGroup(orgId: string, group: string) {
     return this._post.model.post.findFirst({
       where: {
+        ...brandPostFilter(),
         organizationId: orgId,
         group,
         deletedAt: null,
@@ -808,6 +827,7 @@ export class PostsRepository {
   stopRepeat(orgId: string, group: string) {
     return this._post.model.post.updateMany({
       where: {
+        ...brandPostFilter(),
         organizationId: orgId,
         group,
         deletedAt: null,
@@ -821,6 +841,7 @@ export class PostsRepository {
   getPostsByGroup(orgId: string, group: string) {
     return this._post.model.post.findMany({
       where: {
+        ...brandPostFilter(),
         group,
         ...(orgId ? { organizationId: orgId } : {}),
         deletedAt: null,
@@ -838,6 +859,7 @@ export class PostsRepository {
         tags: {
           where: {
             tag: {
+              ...brandFilter(),
               deletedAt: null,
             },
           },
@@ -854,6 +876,7 @@ export class PostsRepository {
   getPostsByBatch(orgId: string, batchId: string, exceptGroup: string) {
     return this._post.model.post.findMany({
       where: {
+        ...brandFilter(),
         organizationId: orgId,
         batchId,
         group: {
@@ -861,6 +884,7 @@ export class PostsRepository {
         },
         deletedAt: null,
         integration: {
+          ...brandFilter(),
           deletedAt: null,
         },
       },
@@ -878,6 +902,7 @@ export class PostsRepository {
         tags: {
           where: {
             tag: {
+              ...brandFilter(),
               deletedAt: null,
             },
           },
@@ -902,6 +927,7 @@ export class PostsRepository {
   ) {
     return this._post.model.post.findUnique({
       where: {
+        ...brandPostFilter(),
         id,
         ...(orgId ? { organizationId: orgId } : {}),
         deletedAt: null,
@@ -919,6 +945,7 @@ export class PostsRepository {
               tags: {
                 where: {
                   tag: {
+                    ...brandFilter(),
                     deletedAt: null,
                   },
                 },
@@ -928,7 +955,7 @@ export class PostsRepository {
               },
             }
           : {}),
-        childrenPost: true,
+        childrenPost: { where: brandPostFilter() },
       },
     });
   }
@@ -936,6 +963,7 @@ export class PostsRepository {
   updatePost(id: string, postId: string, releaseURL: string) {
     return this._post.model.post.update({
       where: {
+        ...brandPostFilter(),
         id,
       },
       data: {
@@ -958,6 +986,7 @@ export class PostsRepository {
   async getPublishedByReleaseUrl(orgId: string, releaseURL: string) {
     const post = await this._post.model.post.findFirst({
       where: {
+        ...brandPostFilter(),
         organizationId: orgId,
         releaseURL,
         deletedAt: null,
@@ -1041,6 +1070,7 @@ export class PostsRepository {
   ) {
     return this._post.model.post.update({
       where: {
+        ...brandPostFilter(),
         id,
         organizationId: orgId,
         releaseId: 'missing',
@@ -1063,6 +1093,7 @@ export class PostsRepository {
   ) {
     const update = await this._post.model.post.update({
       where: {
+        ...brandPostFilter(),
         id,
       },
       data: {
@@ -1121,7 +1152,7 @@ export class PostsRepository {
   /** QUEUE → DRAFT for panel unschedule; clears release metadata like schedule path. */
   async setPostDraft(id: string) {
     return this._post.model.post.update({
-      where: { id },
+      where: { ...brandPostFilter(), id },
       data: {
         state: 'DRAFT',
         releaseId: null,
@@ -1134,6 +1165,7 @@ export class PostsRepository {
   getErrorsByPostIds(postIds: string[]) {
     return this._errors.model.errors.findMany({
       where: {
+        ...postRelationFilter(),
         postId: { in: postIds },
       },
       orderBy: { createdAt: 'desc' },
@@ -1148,6 +1180,7 @@ export class PostsRepository {
   ) {
     return this._post.model.post.update({
       where: {
+        ...brandPostFilter(),
         organizationId: orgId,
         id,
       },
@@ -1201,18 +1234,25 @@ export class PostsRepository {
     });
   }
 
-  // Counts the posts among `ids` that belong to another organization.
+  // Counts the posts among `ids` that belong to another organization or brand.
   // createOrUpdatePost refuses those ids only once it is writing; this lets a
   // caller refuse them before anything is saved.
   countPostsOfOtherOrganizations(orgId: string, ids: string[]) {
+    const { profileId } = brandFilter();
     return this._post.model.post.count({
       where: {
         id: {
           in: ids,
         },
-        organizationId: {
-          not: orgId,
-        },
+        ...(profileId
+          ? {
+              OR: [
+                { organizationId: { not: orgId } },
+                { profileId: { not: profileId } },
+                { profileId: null },
+              ],
+            }
+          : { organizationId: { not: orgId } }),
       },
     });
   }
@@ -1248,6 +1288,7 @@ export class PostsRepository {
         ? (
             await this._post.model.post.findFirst({
               where: {
+                ...brandPostFilter(),
                 organizationId: orgId,
                 deletedAt: null,
                 batchId: {
@@ -1266,7 +1307,7 @@ export class PostsRepository {
         : undefined;
 
     for (const value of body.value) {
-      // The upsert below is keyed on the id alone, and updateData() reconnects
+      // The upsert below uses a caller-provided id, and updateData() reconnects
       // the row to `orgId` — so without this check, passing another
       // organization's post id moves that post into the caller's organization
       // and overwrites its content. An id that matches nothing is fine: it
@@ -1275,10 +1316,15 @@ export class PostsRepository {
       if (value.id) {
         const existing = await this._post.model.post.findUnique({
           where: { id: value.id },
-          select: { organizationId: true, state: true },
+          select: { organizationId: true, profileId: true, state: true },
         });
 
-        if (existing && existing.organizationId !== orgId) {
+        const { profileId } = brandFilter();
+        if (
+          existing &&
+          (existing.organizationId !== orgId ||
+            (profileId && existing.profileId !== profileId))
+        ) {
           throw new Error('Post not found');
         }
         wasPublished = existing?.state === 'PUBLISHED';
@@ -1293,8 +1339,10 @@ export class PostsRepository {
           : {};
       const updateData = (type: 'create' | 'update') => ({
         publishDate: dayjs.utc(date).toDate(),
+        ...(type === 'create' ? brandConnect() : {}),
         integration: {
           connect: {
+            ...brandFilter(),
             id: body.integration.id,
             organizationId: orgId,
           },
@@ -1303,6 +1351,7 @@ export class PostsRepository {
           ? {
               parentPost: {
                 connect: {
+                  ...brandFilter(),
                   id: posts[posts.length - 1]?.id,
                 },
               },
@@ -1353,6 +1402,7 @@ export class PostsRepository {
       posts.push(
         await this._post.model.post.upsert({
           where: {
+            ...brandPostFilter(),
             id: value.id || uuidv4(),
           },
           create: { ...updateData('create') },
@@ -1376,6 +1426,7 @@ export class PostsRepository {
         await this._tagsPosts.model.tagsPosts.deleteMany({
           where: {
             post: {
+              ...brandFilter(),
               id: posts[0].id,
             },
           },
@@ -1384,6 +1435,7 @@ export class PostsRepository {
         if (tags.length) {
           const tagsList = await this._tags.model.tags.findMany({
             where: {
+              ...brandFilter(),
               orgId: orgId,
               deletedAt: null,
               name: {
@@ -1395,6 +1447,7 @@ export class PostsRepository {
           if (tagsList.length) {
             await this._post.model.post.update({
               where: {
+                ...brandPostFilter(),
                 id: posts[posts.length - 1].id,
               },
               data: {
@@ -1416,6 +1469,7 @@ export class PostsRepository {
       ? (
           await this._post.model.post.findFirst({
             where: {
+              ...brandPostFilter(),
               organizationId: orgId,
               group: body.group,
               deletedAt: null,
@@ -1431,6 +1485,7 @@ export class PostsRepository {
     if (body.group && !inPlace) {
       await this._post.model.post.updateMany({
         where: {
+          ...brandPostFilter(),
           // `group` comes straight from the request body. Without this filter
           // any caller could soft-delete every post in another organization's
           // group. deletePost() a few hundred lines up already scopes the same
@@ -1451,6 +1506,7 @@ export class PostsRepository {
     if (body.group && inPlace) {
       await this._post.model.post.updateMany({
         where: {
+          ...brandPostFilter(),
           // Like the sweep above: `group` comes from the request.
           organizationId: orgId,
           group: body.group,
@@ -1505,6 +1561,7 @@ export class PostsRepository {
   getPostById(id: string, org?: string) {
     return this._post.model.post.findUnique({
       where: {
+        ...brandPostFilter(),
         id,
         ...(org ? { organizationId: org } : {}),
       },
@@ -1514,6 +1571,7 @@ export class PostsRepository {
           include: {
             posts: {
               where: {
+                ...brandPostFilter(),
                 state: 'PUBLISHED',
               },
             },
@@ -1550,6 +1608,7 @@ export class PostsRepository {
   async getPostTimeline(id: string, org: string) {
     const post = await this._post.model.post.findFirst({
       where: {
+        ...brandPostFilter(),
         id,
         organizationId: org,
       },
@@ -1567,6 +1626,7 @@ export class PostsRepository {
           },
         },
         childrenPost: {
+          where: brandPostFilter(),
           select: this.postTimelineSelect,
           orderBy: { publishDate: 'asc' as const },
         },
@@ -1642,6 +1702,7 @@ export class PostsRepository {
   ) {
     const dates = await this._post.model.post.findMany({
       where: {
+        ...brandPostFilter(),
         deletedAt: null,
         organizationId: orgId,
         publishDate: {
@@ -1668,6 +1729,7 @@ export class PostsRepository {
   getCommentsForPosts(postIds: string[]) {
     return this._comments.model.comments.findMany({
       where: {
+        ...postRelationFilter(),
         postId: {
           in: postIds,
         },
@@ -1690,6 +1752,7 @@ export class PostsRepository {
   getCommentById(id: string) {
     return this._comments.model.comments.findFirst({
       where: {
+        ...postRelationFilter(),
         id,
         deletedAt: null,
       },
@@ -1707,6 +1770,7 @@ export class PostsRepository {
   setCommentResolved(id: string, resolvedAt: Date | null) {
     return this._comments.model.comments.update({
       where: {
+        ...postRelationFilter(),
         id,
       },
       data: {
@@ -1719,6 +1783,7 @@ export class PostsRepository {
   deleteCommentThread(id: string) {
     return this._comments.model.comments.updateMany({
       where: {
+        ...postRelationFilter(),
         OR: [{ id }, { parentId: id }],
         deletedAt: null,
       },
@@ -1731,6 +1796,7 @@ export class PostsRepository {
   getAnchoredCommentsForPost(postId: string) {
     return this._comments.model.comments.findMany({
       where: {
+        ...postRelationFilter(),
         postId,
         deletedAt: null,
         anchorStart: {
@@ -1743,6 +1809,7 @@ export class PostsRepository {
   detachAnchorsForPost(postId: string, ids: string[]) {
     return this._comments.model.comments.updateMany({
       where: {
+        ...postRelationFilter(),
         postId,
         id: {
           in: ids,
@@ -1758,6 +1825,7 @@ export class PostsRepository {
   async getTags(orgId: string) {
     return this._tags.model.tags.findMany({
       where: {
+        ...brandFilter(),
         orgId,
         deletedAt: null,
       },
@@ -1767,6 +1835,7 @@ export class PostsRepository {
   createTag(orgId: string, body: CreateTagDto) {
     return this._tags.model.tags.create({
       data: {
+        ...brandFilter(),
         orgId,
         name: body.name,
         color: body.color,
@@ -1777,6 +1846,7 @@ export class PostsRepository {
   editTag(id: string, orgId: string, body: CreateTagDto) {
     return this._tags.model.tags.update({
       where: {
+        ...brandFilter(),
         id,
         orgId,
       },
@@ -1790,6 +1860,7 @@ export class PostsRepository {
   async deleteTag(id: string, orgId: string) {
     const tag = await this._tags.model.tags.update({
       where: {
+        ...brandFilter(),
         id,
         orgId,
       },
@@ -1822,6 +1893,7 @@ export class PostsRepository {
   ) {
     const post = await this._post.model.post.findFirst({
       where: {
+        ...brandPostFilter(),
         id: postId,
         organizationId: orgId,
         deletedAt: null,

@@ -1,3 +1,4 @@
+import { brandFilter } from '../profiles/active-brand';
 import { PrismaRepository } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { SignatureDto } from '@gitroom/nestjs-libraries/dtos/signature/signature.dto';
@@ -8,13 +9,13 @@ export class SignatureRepository {
 
   getSignaturesByOrgId(orgId: string) {
     return this._signatures.model.signatures.findMany({
-      where: { organizationId: orgId, deletedAt: null },
+      where: { ...brandFilter(), organizationId: orgId, deletedAt: null },
     });
   }
 
   getDefaultSignature(orgId: string) {
     return this._signatures.model.signatures.findFirst({
-      where: { organizationId: orgId, autoAdd: true, deletedAt: null },
+      where: { ...brandFilter(), organizationId: orgId, autoAdd: true, deletedAt: null },
     });
   }
 
@@ -28,6 +29,7 @@ export class SignatureRepository {
     id?: string
   ) {
     const values = {
+      ...brandFilter(),
       organizationId: orgId,
       content: signature.content,
       autoAdd: signature.autoAdd,
@@ -36,7 +38,7 @@ export class SignatureRepository {
     let updatedId = id;
     if (id) {
       const { count } = await this._signatures.model.signatures.updateMany({
-        where: { id, organizationId: orgId, deletedAt: null },
+        where: { ...brandFilter(), id, organizationId: orgId, deletedAt: null },
         data: values,
       });
       if (!count) {
@@ -51,7 +53,7 @@ export class SignatureRepository {
 
     if (values.autoAdd) {
       await this._signatures.model.signatures.updateMany({
-        where: { organizationId: orgId, id: { not: updatedId } },
+        where: { ...brandFilter(), organizationId: orgId, id: { not: updatedId } },
         data: { autoAdd: false },
       });
     }
@@ -62,7 +64,7 @@ export class SignatureRepository {
   // An unknown id used to answer 500 (P2025).
   async deleteSignature(orgId: string, id: string) {
     const { count } = await this._signatures.model.signatures.updateMany({
-      where: { id, organizationId: orgId, deletedAt: null },
+      where: { ...brandFilter(), id, organizationId: orgId, deletedAt: null },
       data: { deletedAt: new Date() },
     });
     if (!count) {

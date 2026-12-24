@@ -1,3 +1,4 @@
+import { brandFilter } from '../profiles/active-brand';
 import { PrismaRepository } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { v4 as uuidv4 } from 'uuid';
@@ -19,6 +20,7 @@ export class AutopostRepository {
   getAutoposts(orgId: string) {
     return this._autoPost.model.autoPost.findMany({
       where: {
+        ...brandFilter(),
         organizationId: orgId,
         deletedAt: null,
       },
@@ -30,6 +32,7 @@ export class AutopostRepository {
   async deleteAutopost(orgId: string, id: string) {
     const { count } = await this._autoPost.model.autoPost.updateMany({
       where: {
+        ...brandFilter(),
         id,
         organizationId: orgId,
         deletedAt: null,
@@ -49,7 +52,7 @@ export class AutopostRepository {
   // quota policy, so that was a free bypass.
   async assertAutopostExists(orgId: string, id: string) {
     const found = await this._autoPost.model.autoPost.findFirst({
-      where: { id, organizationId: orgId, deletedAt: null },
+      where: { ...brandFilter(), id, organizationId: orgId, deletedAt: null },
       select: { id: true },
     });
     if (!found) {
@@ -60,6 +63,7 @@ export class AutopostRepository {
   getAutopost(id: string) {
     return this._autoPost.model.autoPost.findUnique({
       where: {
+        ...brandFilter(),
         id,
         deletedAt: null,
       },
@@ -69,6 +73,7 @@ export class AutopostRepository {
   updateUrl(id: string, url: string) {
     return this._autoPost.model.autoPost.update({
       where: {
+        ...brandFilter(),
         id,
       },
       data: {
@@ -82,6 +87,7 @@ export class AutopostRepository {
   changeActive(orgId: string, id: string, active: boolean) {
     return this._autoPost.model.autoPost.update({
       where: {
+        ...brandFilter(),
         id,
         organizationId: orgId,
       },
@@ -97,6 +103,7 @@ export class AutopostRepository {
   autoDisableAutopost(orgId: string, id: string) {
     return this._autoPost.model.autoPost.update({
       where: {
+        ...brandFilter(),
         id,
         organizationId: orgId,
       },
@@ -110,6 +117,7 @@ export class AutopostRepository {
   getAutoDisabledAutoposts(orgId: string) {
     return this._autoPost.model.autoPost.findMany({
       where: {
+        ...brandFilter(),
         organizationId: orgId,
         active: false,
         autoDisabledAt: { not: null },
@@ -125,6 +133,7 @@ export class AutopostRepository {
   enableAutoDisabledAutopost(orgId: string, id: string) {
     return this._autoPost.model.autoPost.update({
       where: {
+        ...brandFilter(),
         id,
         organizationId: orgId,
       },
@@ -138,10 +147,12 @@ export class AutopostRepository {
   async createAutopost(orgId: string, body: AutopostDto, id?: string) {
     const { id: newId, active } = await this._autoPost.model.autoPost.upsert({
       where: {
+        ...brandFilter(),
         id: id || uuidv4(),
         organizationId: orgId,
       },
       create: {
+        ...brandFilter(),
         organizationId: orgId,
         url: body.url,
         title: body.title,

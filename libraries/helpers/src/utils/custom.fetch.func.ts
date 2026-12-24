@@ -7,6 +7,11 @@ export interface Params {
     response: Response
   ) => Promise<boolean>;
 }
+// Local multipart uploads use XHR, so both transports read the same tab.
+export function selectedProfile() {
+  return typeof window === 'undefined' ? null : window.sessionStorage?.getItem('maliActiveProfile');
+}
+
 export const customFetch = (
   params: Params,
   auth?: string,
@@ -46,9 +51,9 @@ export const customFetch = (
             .find((p) => p.includes('impersonate='))
             ?.split('=')[1];
 
-    const profile = typeof window !== 'undefined' &&
-      /^\/(studio|flows|automations|integrations\/neuraltalk)(?:\/|\?|$)/.test(url)
-      ? window.sessionStorage.getItem('maliActiveProfile')
+    const profile =
+      /^\/(studio|flows|automations|integrations|posts|media|analytics|sets|signatures|webhooks|autopost|notifications)(?:\/|\?|$)/.test(url)
+      ? selectedProfile()
       : undefined;
     const fetchRequest = await fetch(params.baseUrl + url, {
       ...(secured ? { credentials: 'include' } : {}),

@@ -16,7 +16,7 @@ import { NewPost } from '@gitroom/frontend/components/launches/new.post';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { useVariables } from '@gitroom/react/helpers/variable.context';
 import { usePathname, useSearchParams } from 'next/navigation';
-import useSWR from 'swr';
+import useSWR, { SWRConfig } from 'swr';
 import { CheckPayment } from '@gitroom/frontend/components/layout/check.payment';
 import { ToolTip } from '@gitroom/frontend/components/layout/top.tip';
 import { ShowMediaBoxModal } from '@gitroom/frontend/components/media/media.component';
@@ -31,6 +31,7 @@ import {
   InviteJoin,
   InviteNotice,
 } from '@gitroom/frontend/components/layout/invite.notice';
+import { MaliProfileGate } from '@gitroom/frontend/components/mali/mali-profiles';
 import { ContextWrapper } from '@gitroom/frontend/components/layout/user.context';
 import { MantineWrapper } from '@gitroom/react/helpers/mantine.wrapper';
 import { Impersonate } from '@gitroom/frontend/components/layout/impersonate';
@@ -358,7 +359,7 @@ const LayoutBody = ({
   // Same shape /user/self returns — ContextWrapper narrows it for the tree.
   user: any;
 }) => {
-  const { billingEnabled, isGeneral } = useVariables();
+  const { billingEnabled, isGeneral, maliCompatibility } = useVariables();
   const searchParams = useSearchParams();
   const pathname = usePathname();
 
@@ -423,14 +424,18 @@ const LayoutBody = ({
     </MantineWrapper>
   );
 
+  const workspace = <ViewportProvider>{chrome}</ViewportProvider>;
+  const withBrand = maliCompatibility && process.env.NEXT_PUBLIC_MALI_PILOT !== 'true';
   return (
     <ContextWrapper user={user}>
-      <ViewportProvider>{chrome}</ViewportProvider>
+      {withBrand ? (
+        <MaliProfileGate workspace allowEmpty={pathname === '/perfis'}>{workspace}</MaliProfileGate>
+      ) : workspace}
     </ContextWrapper>
   );
 };
 
-export const LayoutComponent = ({
+const LayoutWithUser = ({
   children,
   overlay,
 }: {
@@ -474,4 +479,16 @@ export const LayoutComponent = ({
       {children}
     </LayoutBody>
   );
+};
+
+// Keep /user/self, profiles and their mutations in the same SWR cache. A fresh
+// workspace mount (also after visiting approvals) must not reuse another
+// brand's channels, editor defaults or calendar.
+const workspaceCache = { provider: () => new Map() };
+export const LayoutComponent = (props: React.ComponentProps<typeof LayoutWithUser>) => {
+  const { maliCompatibility } = useVariables();
+  const layout = <LayoutWithUser {...props} />;
+  return maliCompatibility && process.env.NEXT_PUBLIC_MALI_PILOT !== 'true'
+    ? <SWRConfig value={workspaceCache}>{layout}</SWRConfig>
+    : layout;
 };

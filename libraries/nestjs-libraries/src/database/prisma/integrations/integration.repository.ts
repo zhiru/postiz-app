@@ -1,3 +1,4 @@
+import { brandFilter, brandPostFilter, customerBrandFilter, integrationRelationFilter } from '../profiles/active-brand';
 import { PrismaRepository } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { withChannelDisplayName } from '@gitroom/nestjs-libraries/database/prisma/integrations/channel.display.name';
 import { Injectable, NotFoundException } from '@nestjs/common';
@@ -119,7 +120,7 @@ export class IntegrationRepository {
     entries: { title: string }[]
   ) {
     const row = await this._integration.model.integration.findFirst({
-      where: { id, organizationId: org, deletedAt: null },
+      where: { ...brandFilter(), id, organizationId: org, deletedAt: null },
       select: { additionalSettings: true },
     });
     if (!row) {
@@ -148,6 +149,7 @@ export class IntegrationRepository {
   updateProviderSettings(org: string, id: string, settings: string) {
     return this._integration.model.integration.update({
       where: {
+        ...brandFilter(),
         id,
         organizationId: org,
       },
@@ -163,6 +165,7 @@ export class IntegrationRepository {
   async updateCustomName(org: string, id: string, name: string) {
     const { count } = await this._integration.model.integration.updateMany({
       where: {
+        ...brandFilter(),
         id,
         organizationId: org,
         deletedAt: null,
@@ -183,6 +186,7 @@ export class IntegrationRepository {
   fillScopes(org: string, id: string, scopes: string[]) {
     return this._integration.model.integration.updateMany({
       where: {
+        ...brandFilter(),
         id,
         organizationId: org,
         scopes: null,
@@ -200,6 +204,7 @@ export class IntegrationRepository {
         id: true,
       },
       where: {
+        ...brandFilter(),
         id,
         organizationId: org,
       },
@@ -212,6 +217,7 @@ export class IntegrationRepository {
   getPlug(plugId: string) {
     return this._plugs.model.plugs.findFirst({
       where: {
+        ...integrationRelationFilter(),
         id: plugId,
       },
       include: {
@@ -223,6 +229,7 @@ export class IntegrationRepository {
   async getPlugs(orgId: string, integrationId: string) {
     return this._plugs.model.plugs.findMany({
       where: {
+        ...integrationRelationFilter(),
         integrationId,
         organizationId: orgId,
         activated: true,
@@ -1199,6 +1206,7 @@ export class IntegrationRepository {
     return this._integration.model.integration.update({
       omit: CREDENTIALS,
       where: {
+        ...brandFilter(),
         id,
       },
       data: {
@@ -1211,6 +1219,7 @@ export class IntegrationRepository {
   getIntegrationById(org: string, id: string) {
     return this._integration.model.integration.findFirst({
       where: {
+        ...brandFilter(),
         organizationId: org,
         id,
       },
@@ -1226,6 +1235,7 @@ export class IntegrationRepository {
   getIntegrationByIdNotDeleted(org: string, id: string) {
     return this._integration.model.integration.findFirst({
       where: {
+        ...brandFilter(),
         organizationId: org,
         id,
         deletedAt: null,
@@ -1241,6 +1251,7 @@ export class IntegrationRepository {
   ) {
     const integration = await this._posts.model.post.findFirst({
       where: {
+        ...brandPostFilter(),
         integrationId: id,
         submittedForOrder: {
           id: order,
@@ -1274,6 +1285,7 @@ export class IntegrationRepository {
       ? undefined
       : (await this._customers.model.customer.findFirst({
           where: {
+            ...customerBrandFilter(),
             orgId: org,
             name,
           },
@@ -1288,6 +1300,7 @@ export class IntegrationRepository {
     return this._integration.model.integration.update({
       omit: CREDENTIALS,
       where: {
+        ...brandFilter(),
         id,
         organizationId: org,
       },
@@ -1314,6 +1327,7 @@ export class IntegrationRepository {
       ? undefined
       : await this._customers.model.customer.findFirst({
           where: {
+            ...customerBrandFilter(),
             id: group,
             orgId: org,
             deletedAt: null,
@@ -1327,6 +1341,7 @@ export class IntegrationRepository {
     return this._integration.model.integration.update({
       omit: CREDENTIALS,
       where: {
+        ...brandFilter(),
         id,
         organizationId: org,
       },
@@ -1349,6 +1364,7 @@ export class IntegrationRepository {
   getCustomerByName(orgId: string, name: string) {
     return this._customers.model.customer.findFirst({
       where: {
+        ...customerBrandFilter(),
         orgId,
         name,
         deletedAt: null,
@@ -1360,6 +1376,7 @@ export class IntegrationRepository {
   async updateCustomerName(orgId: string, id: string, name: string) {
     const { count } = await this._customers.model.customer.updateMany({
       where: {
+        ...customerBrandFilter(),
         id,
         orgId,
         deletedAt: null,
@@ -1377,6 +1394,7 @@ export class IntegrationRepository {
   customers(orgId: string) {
     return this._customers.model.customer.findMany({
       where: {
+        ...customerBrandFilter(),
         orgId,
         deletedAt: null,
       },
@@ -1394,6 +1412,7 @@ export class IntegrationRepository {
       where: {
         organizationId: org,
         ...(profileId ? { profileId } : {}),
+        ...brandFilter(),
         deletedAt: null,
       },
       include: {
@@ -1423,6 +1442,7 @@ export class IntegrationRepository {
 
     return this._posts.model.post.findMany({
       where: {
+        ...brandPostFilter(),
         organizationId: org,
         state,
         deletedAt: null,
@@ -1465,6 +1485,7 @@ export class IntegrationRepository {
     const [integrations, lastPublished, lastErrored] = await Promise.all([
       this._integration.model.integration.findMany({
         where: {
+          ...brandFilter(),
           organizationId: org,
         },
         orderBy: {
@@ -1495,6 +1516,7 @@ export class IntegrationRepository {
       this._posts.model.post.groupBy({
         by: ['integrationId'],
         where: {
+          ...brandPostFilter(),
           organizationId: org,
           state: 'PUBLISHED',
           deletedAt: null,
@@ -1505,6 +1527,7 @@ export class IntegrationRepository {
       this._posts.model.post.groupBy({
         by: ['integrationId'],
         where: {
+          ...brandPostFilter(),
           organizationId: org,
           state: 'ERROR',
           deletedAt: null,
@@ -1562,6 +1585,7 @@ export class IntegrationRepository {
   async disableChannel(org: string, id: string) {
     await this._integration.model.integration.update({
       where: {
+        ...brandFilter(),
         id,
         organizationId: org,
       },
@@ -1575,6 +1599,7 @@ export class IntegrationRepository {
   async enableChannel(org: string, id: string) {
     await this._integration.model.integration.update({
       where: {
+        ...brandFilter(),
         id,
         organizationId: org,
       },
@@ -1589,6 +1614,7 @@ export class IntegrationRepository {
     return this._posts.model.post.groupBy({
       by: ['group'],
       where: {
+        ...brandPostFilter(),
         organizationId: org,
         integrationId: id,
         deletedAt: null,
@@ -1605,6 +1631,7 @@ export class IntegrationRepository {
   async deleteChannel(org: string, id: string) {
     const integration = await this._integration.model.integration.findFirst({
       where: {
+        ...brandFilter(),
         id,
         organizationId: org,
       },
@@ -1617,6 +1644,7 @@ export class IntegrationRepository {
         id: true,
       },
       where: {
+        ...brandFilter(),
         id,
         organizationId: org,
       },
@@ -2070,6 +2098,7 @@ export class IntegrationRepository {
   getPlugsByIntegrationId(org: string, id: string) {
     return this._plugs.model.plugs.findMany({
       where: {
+        ...integrationRelationFilter(),
         organizationId: org,
         integrationId: id,
       },
@@ -2079,6 +2108,7 @@ export class IntegrationRepository {
   createOrUpdatePlug(org: string, integrationId: string, body: PlugDto) {
     return this._plugs.model.plugs.upsert({
       where: {
+        ...integrationRelationFilter(),
         organizationId: org,
         plugFunction_integrationId: {
           integrationId,
@@ -2104,6 +2134,7 @@ export class IntegrationRepository {
   changePlugActivation(orgId: string, plugId: string, status: boolean) {
     return this._plugs.model.plugs.update({
       where: {
+        ...integrationRelationFilter(),
         organizationId: orgId,
         id: plugId,
       },
@@ -2146,6 +2177,7 @@ export class IntegrationRepository {
   async getPostingTimes(orgId: string, integrationsId?: string) {
     return this._integration.model.integration.findMany({
       where: {
+        ...brandFilter(),
         ...(integrationsId ? { id: integrationsId } : {}),
         organizationId: orgId,
         disabled: false,

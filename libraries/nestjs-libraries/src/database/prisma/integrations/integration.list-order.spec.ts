@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { inBrand } from '../profiles/active-brand.ts';
 import assert from 'node:assert/strict';
 import * as nodeModule from 'node:module';
 import { tmpdir } from 'node:os';
@@ -69,6 +70,22 @@ const rows = [
 ];
 
 describe('The workspace channel list', { skip: !canLoad }, () => {
+  it('limits the picker and channel details to the selected brand', async () => {
+    const filters: any[] = [];
+    const capture = async ({ where }: any) => { filters.push(where); return []; };
+    const repository = new IntegrationRepository({
+      model: { integration: { findMany: capture, findFirst: capture } },
+    });
+    await inBrand('alpha', async () => {
+      await repository.getIntegrationsList('org');
+      await repository.getIntegrationById('org', 'channel');
+    });
+    assert.deepEqual(filters, [
+      { organizationId: 'org', profileId: 'alpha', deletedAt: null },
+      { organizationId: 'org', profileId: 'alpha', id: 'channel' },
+    ]);
+  });
+
   it('comes back in one order, whatever order the rows are stored in', async () => {
     const calls: any[] = [];
     const repository = new IntegrationRepository(

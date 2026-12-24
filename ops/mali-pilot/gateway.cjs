@@ -265,6 +265,9 @@ async function media(req, res, file) {
 }
 // Private homologation only. No public registration or third party authorization.
 const gates = {
+  // A cached workspace tab may not yet send a brand. Never turn that into
+  // a read or a draft for the default brand. Profile discovery stays global.
+  needsBrand: /^\/api\/(?:analytics|integrations|posts|sets|signatures|media|autopost|webhooks|notifications)(?:\/|$)/,
   read: /^\/api\/(?:studio|profiles|flows|automations|analytics|integrations|pilot-reviews|posts|sets|signatures|media|settings|notifications|announcements|autopost|webhooks|clipping|billing|approved-apps|oauth-app|third-party|user)(?:\/|$)/,
   write:
     /^\/api\/(?:studio\/(?:reviews|brand|control|social|credentials|rules|repost(?:\/[\w-]+)?)|profiles(?:\/[a-z0-9-]+(?:\/members(?:\/[a-z0-9-]+)?)?)?|posts(?:\/(?:valid|credits|separate-posts|tags(?:\/[\w-]+)?|comments(?:\/[\w-]+(?:\/resolve)?)?|[\w-]+(?:\/(?:comments|repeat|date|status))?))?|pilot-reviews\/[\w-]+\/review-comments|signatures(?:\/[\w-]+)?|sets(?:\/[\w-]+)?|media\/(?:upload-server|upload-simple|information|[\w-]+)|flows(?:\/[\w-]+(?:\/(?:canvas|quick-update|status))?)?|automations(?:\/[\w-]+(?:\/activate)?)?|integrations\/(?:neuraltalk\/(?:simulation|channels\/[\w-]+\/publications)|[\w-]+\/(?:time|nickname|custom-name|customer-name|group))|user\/(?:personal|timezone|email-notifications|review-ask|product-news)|notifications(?:\/[\w-]+)?)\/?$/i,
@@ -787,6 +790,7 @@ async function serve(req, res) {
   if (api) {
     if (
       gates.blocked.test(path) ||
+      (gates.needsBrand.test(path) && path !== "/api/notifications/stream" && !req.headers.showprofile) ||
       !(read ? gates.read : gates.write).test(path)
     )
       return refuse(res);

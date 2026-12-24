@@ -73,3 +73,36 @@ describe('the workspace header', () => {
     assert.equal(sent.auth, 'session-token');
   });
 });
+
+it('scopes channel, calendar and publication requests to the brand in this tab', async () => {
+  let selected: string | null = 'brand-one';
+  (globalThis as any).window = {
+    location: { pathname: '/launches' },
+    sessionStorage: {
+      getItem: (key: string) => key === 'maliActiveProfile' ? selected : null,
+    },
+  };
+  const request = customFetch({ baseUrl: '/api' });
+  for (const path of [
+    '/integrations/list', '/integrations/customers', '/posts?startDate=1',
+    '/posts/list?page=1', '/posts/search', '/posts/count', '/posts/group/demo',
+    '/media', '/media/upload-simple', '/analytics/summary', '/signatures/default',
+    '/notifications', '/notifications/list', '/sets', '/autopost', '/webhooks', '/studio/control', '/flows',
+    '/automations', '/integrations/neuraltalk/channels',
+  ]) {
+    await request(path);
+    assert.equal(sent.showprofile, selected, path);
+  }
+  selected = 'brand-two';
+  await request('/posts/list');
+  assert.equal(sent.showprofile, 'brand-two');
+  await request('/pilot-reviews', { headers: { showprofile: 'explicit-review' } });
+  assert.equal(sent.showprofile, 'explicit-review');
+  for (const path of ['/profiles', '/user/self', '/auth/login', '/posts-export', '/medialibrary']) {
+    await request(path);
+    assert.equal(sent.showprofile, undefined, path);
+  }
+  selected = null;
+  await request('/posts/list');
+  assert.equal(sent.showprofile, undefined);
+});

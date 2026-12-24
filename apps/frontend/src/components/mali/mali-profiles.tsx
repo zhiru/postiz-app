@@ -8,6 +8,7 @@ import { PanelsTopLeft, UsersRound, Workflow, MessagesSquare, Layers3, RefreshCw
 import { Pick } from './studio/pick';
 import { FormEvent, ReactNode, useEffect, useRef, useState } from 'react';
 import useSWR from 'swr';
+import { selectedProfile } from '@gitroom/helpers/utils/custom.fetch.func';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { useUser } from '@gitroom/frontend/components/layout/user.context';
 import { useVariables } from '@gitroom/react/helpers/variable.context';
@@ -33,11 +34,30 @@ export async function maliResponse<T>(response: Response): Promise<T> {
   return response.json();
 }
 
-const selectedProfile = () => typeof window === 'undefined' ? null :
-  window.sessionStorage.getItem('maliActiveProfile');
-
 function setProfile(id: string) {
   window.sessionStorage.setItem('maliActiveProfile', id);
+}
+
+function brandDestination({ pathname, search }: Location) {
+  const section = pathname.split('/')[1];
+  if (section === 'launches') {
+    // Keep the view and date, never a post, customer, channel or modal from the old brand.
+    const previous = new URLSearchParams(search);
+    const next = new URLSearchParams();
+    const display = previous.get('display');
+    if (display && ['list', 'day', 'week', 'month'].includes(display)) {
+      next.set('display', display);
+    }
+    for (const key of ['startDate', 'endDate', 'listDay']) {
+      const value = previous.get(key);
+      if (value && /^\d{4}-\d\d-\d\d(?:T[\d:.+-]+Z?)?$/.test(value)) next.set(key, value);
+    }
+    return next.size ? '/launches?' + next.toString() : '/launches';
+  }
+  if (section === 'marca') return pathname;
+  return ['automacoes', 'neuraltalk', 'analytics', 'channels', 'media', 'connections'].includes(section)
+    ? '/' + section
+    : '/perfis';
 }
 
 function useProfiles() {
@@ -140,12 +160,8 @@ export function MaliBrandSwitcher({
               onChange={(id) => {
                 if (id === current.id || !data.some(p => p.id === id)) return;
                 setProfile(id);
-                const section = location.pathname.split('/')[1];
-                // Never carry a post or a channel ID into another brand.
-                location.assign(
-                  section === 'marca' ? location.pathname :
-                  ['automacoes', 'neuraltalk'].includes(section) ? '/' + section : '/perfis'
-                );
+                // A document navigation also resets the composer, selected channels and pagination.
+                location.assign(brandDestination(location));
               }}
             />
             <ChevronsUpDown className={nav.chevron} size={15} aria-hidden="true" />
@@ -198,18 +214,53 @@ export function MaliNavigation({ collapsed }: { collapsed: boolean }) {
   );
 }
 
-export function MaliProfileGate({ children }: { children: ReactNode }) {
+export function MaliProfileGate({
+  children,
+  workspace = false,
+  allowEmpty = false,
+}: {
+  children: ReactNode;
+  workspace?: boolean;
+  allowEmpty?: boolean;
+}) {
   const t = useT();
-  const { data, current, error } = useActiveProfile();
+  const { data, current, error, mutate, isValidating } = useActiveProfile();
   const [ready, setReady] = useState('');
   useEffect(() => {
     if (!current) return;
+    const saved = selectedProfile();
+    if (workspace && saved && saved !== current.id) {
+      // Access changed. Do not open a different brand with an old deep link.
+      window.sessionStorage.removeItem('maliActiveProfile');
+      location.replace('/perfis');
+      return;
+    }
+    if (workspace && ready && ready !== current.id) {
+      location.replace(brandDestination(location));
+      return;
+    }
     setProfile(current.id);
     setReady(current.id);
-  }, [current]);
-  if (error) return <p role="alert" className="p-6">{t('mali_profiles_error', 'Could not load profiles.')}</p>;
+    if (!workspace) return;
+    // Back/Forward can restore a frozen document with the previous brand's data.
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted && selectedProfile() !== current.id) location.reload();
+    };
+    window.addEventListener('pageshow', restore);
+    return () => window.removeEventListener('pageshow', restore);
+  }, [current, workspace, ready]);
+  if (error) return (
+    <div role="alert" className="p-6">
+      <p>{t('mali_profiles_error', 'Could not load profiles.')}</p>
+      <button type="button" className={maliField} disabled={isValidating} onClick={() => void mutate()}>
+        {t('try_again', 'Try again')}
+      </button>
+    </div>
+  );
+  if (allowEmpty && data?.length === 0) return children;
   if (data?.length === 0) return <p className="p-6"><Link href="/perfis">{t('mali_create_profile_first', 'Create a profile to continue.')}</Link></p>;
   if (!current || ready !== current.id) return <p role="status" className="p-6">{t('loading', 'Loading…')}</p>;
+  if (workspace) return children;
   return <div key={ready} className="flex min-h-0 flex-1 flex-col">{children}</div>;
 }
 

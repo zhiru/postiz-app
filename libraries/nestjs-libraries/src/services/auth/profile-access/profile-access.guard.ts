@@ -1,4 +1,9 @@
-import { CanActivate, ExecutionContext, ForbiddenException, Injectable, SetMetadata } from '@nestjs/common';
+import {
+  applyDecorators, CallHandler, CanActivate, ExecutionContext, ForbiddenException,
+  Injectable, NestInterceptor, SetMetadata, UseInterceptors,
+} from '@nestjs/common';
+import { Observable } from 'rxjs';
+import { inBrand } from '@gitroom/nestjs-libraries/database/prisma/profiles/active-brand';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import type { Organization, Profile, ProfileRole, Role, User } from '@gitroom/nestjs-libraries/database/prisma/generated/client';
@@ -7,8 +12,33 @@ import { getOrgRole } from '@gitroom/nestjs-libraries/user/org.role';
 import { PROFILE_MANAGE_KEY, ProfileManageOptions, SKIP_PROFILE_ACCESS_KEY } from './profile-access.decorators';
 
 const MALI_ROUTE_SCOPE = 'mali.compatibility.scope';
-type Scope = 'profiles' | 'selected';
+type Scope = 'profiles' | 'selected' | 'workspace-brand';
 export const MaliProfileScope = (scope: Scope) => SetMetadata(MALI_ROUTE_SCOPE, scope);
+
+@Injectable()
+export class WorkspaceBrandInterceptor implements NestInterceptor {
+  intercept(context: ExecutionContext, next: CallHandler) {
+    const { profile, org } = context.switchToHttp().getRequest();
+    if (!profile?.id || !org?.id || profile.organizationId !== org.id) {
+      throw new ForbiddenException('Select an authorized profile.');
+    }
+    // Nest handlers are lazy. Keep the subscription inside the validated brand,
+    // including parallel calendar, channel and count queries for different tabs.
+    return new Observable((subscriber) =>
+      inBrand(profile.id, () => next.handle().subscribe(subscriber))
+    );
+  }
+}
+
+// These upstream controllers used to require a workspace administrator.
+// Selecting a profile must not grant a new role access to those endpoints.
+export const WorkspaceBrand = () =>
+  process.env.MALI_COMPATIBILITY_PORT === 'true'
+    ? applyDecorators(
+        MaliProfileScope('workspace-brand'),
+        UseInterceptors(WorkspaceBrandInterceptor)
+      )
+    : applyDecorators();
 
 @Injectable()
 export class ProfileAccessGuard implements CanActivate {
@@ -35,12 +65,10 @@ export class ProfileAccessGuard implements CanActivate {
     }
 
     const orgRole = getOrgRole(org);
-    if (!scope) {
-      if (orgRole === 'USER') {
-        throw new ForbiddenException('This route has no profile scope in the compatibility port.');
-      }
-      return true;
+    if (orgRole === 'USER' && (!scope || scope === 'workspace-brand')) {
+      throw new ForbiddenException('Workspace administrator required.');
     }
+    if (!scope) return true;
 
     const manage = this.reflector.getAllAndOverride<ProfileManageOptions>(PROFILE_MANAGE_KEY, targets);
     if (scope === 'profiles' && !manage) {
@@ -50,7 +78,8 @@ export class ProfileAccessGuard implements CanActivate {
       return true;
     }
 
-    const header = request.headers.showprofile ?? request.cookies?.showprofile;
+    const header = request.headers.showprofile ??
+      (scope === 'workspace-brand' ? undefined : request.cookies?.showprofile);
     const target = manage?.param ? request.params[manage.param] : header;
     if (typeof target !== 'string' || !target) {
       throw new ForbiddenException('Select an authorized profile.');

@@ -1,3 +1,4 @@
+import { brandFilter, integrationRelationFilter } from '../profiles/active-brand';
 import { PrismaRepository } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import {
   BadRequestException,
@@ -27,11 +28,13 @@ export class WebhooksRepository {
   async getWebhooks(orgId: string) {
     const webhooks = await this._webhooks.model.webhooks.findMany({
       where: {
+        ...brandFilter(),
         organizationId: orgId,
         deletedAt: null,
       },
       include: {
         integrations: {
+          ...(brandFilter().profileId ? { where: integrationRelationFilter() } : {}),
           select: {
             integration: {
               select: {
@@ -56,6 +59,7 @@ export class WebhooksRepository {
   async deleteWebhook(orgId: string, id: string) {
     const { count } = await this._webhooks.model.webhooks.updateMany({
       where: {
+        ...brandFilter(),
         id,
         organizationId: orgId,
         deletedAt: null,
@@ -76,7 +80,7 @@ export class WebhooksRepository {
   // bypass. Prove the row exists first.
   async assertWebhookExists(orgId: string, id: string) {
     const found = await this._webhooks.model.webhooks.findFirst({
-      where: { id, organizationId: orgId, deletedAt: null },
+      where: { ...brandFilter(), id, organizationId: orgId, deletedAt: null },
       select: { id: true },
     });
     if (!found) {
@@ -91,6 +95,7 @@ export class WebhooksRepository {
     // organization owns.
     const owned = await this._integration.model.integration.findMany({
       where: {
+        ...brandFilter(),
         organizationId: orgId,
         // Soft-deleted channels still resolve without this, so the guard below
         // never fired for the case it names, and the upsert happily re-created
@@ -115,10 +120,12 @@ export class WebhooksRepository {
 
     const { id } = await this._webhooks.model.webhooks.upsert({
       where: {
+        ...brandFilter(),
         id: body.id || uuidv4(),
         organizationId: orgId,
       },
       create: {
+        ...brandFilter(),
         organizationId: orgId,
         url: body.url,
         name: body.name,
@@ -131,6 +138,7 @@ export class WebhooksRepository {
 
     await this._webhooks.model.webhooks.update({
       where: {
+        ...brandFilter(),
         id,
         organizationId: orgId,
       },

@@ -119,8 +119,8 @@ const service = () =>
             paths.includes(row.path) ||
             (row.uploadedPath && paths.includes(row.uploadedPath))
         ),
-      getMediaByIds: async (ids: string[]) =>
-        ids.filter((id) => foreignMedia.includes(id)).map((id) => ({ id })),
+      countExistingMediaIds: async (ids: string[]) =>
+        ids.filter((id) => foreignMedia.includes(id)).length,
     },
     {
       convertTextToShortLinks: async (org: string, messages: string[]) => {

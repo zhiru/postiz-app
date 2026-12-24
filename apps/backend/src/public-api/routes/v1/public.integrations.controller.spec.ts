@@ -137,7 +137,7 @@ describe("type 'update' only changes a post that exists", () => {
     assert.match(editor, /id: makeId\(10\),/);
     assert.match(
       postsRepository,
-      /where: \{\s*id: value\.id \|\| uuidv4\(\),\s*\},\s*create:/
+      /where: \{\s*\.\.\.brandPostFilter\(\),\s*id: value\.id \|\| uuidv4\(\),\s*\},\s*create:/
     );
   });
 });
@@ -146,7 +146,7 @@ describe('a deleted channel', () => {
   it('is left out by the lookup posting and channel endpoints use', () => {
     assert.match(
       repository,
-      /getIntegrationByIdNotDeleted\(org: string, id: string\) \{\s*return this\._integration\.model\.integration\.findFirst\(\{\s*where: \{\s*organizationId: org,\s*id,\s*deletedAt: null,/
+      /getIntegrationByIdNotDeleted\(org: string, id: string\) \{\s*return this\._integration\.model\.integration\.findFirst\(\{\s*where: \{\s*\.\.\.brandFilter\(\),\s*organizationId: org,\s*id,\s*deletedAt: null,/
     );
     assert.match(
       posts,
@@ -199,7 +199,7 @@ describe('a deleted channel', () => {
   it('keeps the plain lookup, and analytics telling a removed channel apart itself', () => {
     assert.match(
       repository,
-      /getIntegrationById\(org: string, id: string\) \{\s*return this\._integration\.model\.integration\.findFirst\(\{\s*where: \{\s*organizationId: org,\s*id,\s*\},/
+      /getIntegrationById\(org: string, id: string\) \{\s*return this\._integration\.model\.integration\.findFirst\(\{\s*where: \{\s*\.\.\.brandFilter\(\),\s*organizationId: org,\s*id,\s*\},/
     );
     assert.match(
       integrations,

@@ -1,3 +1,4 @@
+import { WorkspaceBrand } from '@gitroom/nestjs-libraries/services/auth/profile-access/profile-access.guard';
 import {
   Body,
   Controller,
@@ -17,6 +18,7 @@ import {
 } from '@gitroom/nestjs-libraries/dtos/sets/sets.dto';
 
 @ApiTags('Sets')
+@WorkspaceBrand()
 @Controller('/sets')
 export class SetsController {
   constructor(private _setsService: SetsService) {}

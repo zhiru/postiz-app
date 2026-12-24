@@ -1,4 +1,5 @@
 import XHRUpload from '@uppy/xhr-upload';
+import { selectedProfile } from '@gitroom/helpers/utils/custom.fetch.func';
 import AwsS3Multipart from '@uppy/aws-s3';
 import { BasePlugin, Uppy } from '@uppy/core';
 import sha256 from 'sha256';
@@ -42,9 +43,11 @@ const readNonSecuredAuthHeaders = (): Record<string, string> => {
   const headers: Record<string, string> = {};
   const auth = pick('auth');
   const showorg = pick('showorg');
+  const profile = selectedProfile();
   const impersonate = pick('impersonate');
   if (auth) headers.auth = auth;
   if (showorg) headers.showorg = showorg;
+  if (profile) headers.showprofile = profile;
   if (impersonate) headers.impersonate = impersonate;
   return headers;
 };

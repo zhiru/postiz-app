@@ -1,3 +1,4 @@
+import { WorkspaceBrand } from '@gitroom/nestjs-libraries/services/auth/profile-access/profile-access.guard';
 import { Body, Controller, Delete, Get, Param, Post, Put } from '@nestjs/common';
 import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.request';
 import { Organization } from '@gitroom/nestjs-libraries/database/prisma/generated/client';
@@ -6,6 +7,7 @@ import { SignatureService } from '@gitroom/nestjs-libraries/database/prisma/sign
 import { SignatureDto } from '@gitroom/nestjs-libraries/dtos/signature/signature.dto';
 
 @ApiTags('Signatures')
+@WorkspaceBrand()
 @Controller('/signatures')
 export class SignatureController {
   constructor(private _signatureService: SignatureService) {}

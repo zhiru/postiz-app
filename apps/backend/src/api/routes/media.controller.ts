@@ -1,3 +1,4 @@
+import { WorkspaceBrand } from '@gitroom/nestjs-libraries/services/auth/profile-access/profile-access.guard';
 import {
   Body,
   Controller,
@@ -31,6 +32,7 @@ import { VideoFunctionDto } from '@gitroom/nestjs-libraries/dtos/videos/video.fu
 import { GetMediaDto } from '@gitroom/nestjs-libraries/dtos/media/get.media.dto';
 
 @ApiTags('Media')
+@WorkspaceBrand()
 @Controller('/media')
 export class MediaController {
   private storage = UploadFactory.createStorage();

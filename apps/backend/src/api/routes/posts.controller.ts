@@ -1,3 +1,4 @@
+import { WorkspaceBrand } from '@gitroom/nestjs-libraries/services/auth/profile-access/profile-access.guard';
 import {
   Body,
   Controller,
@@ -44,6 +45,7 @@ import { Throttle } from '@nestjs/throttler';
 import { ThrottlerRealIpGuard } from '@gitroom/nestjs-libraries/throttler/throttler.provider';
 
 @ApiTags('Posts')
+@WorkspaceBrand()
 @Controller('/posts')
 export class PostsController {
   constructor(

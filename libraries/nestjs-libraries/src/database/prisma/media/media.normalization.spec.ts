@@ -47,7 +47,7 @@ describe('Uploaded video normalization', () => {
     assert.match(repository, /finishProcessing\(\n\s+org: string,\n\s+id: string,/);
     assert.match(repository, /status: result\.error \? 'failed' : 'ready'/);
     // The status read has no deletedAt filter: a failed .mov is soft-deleted and still polled.
-    assert.match(repository, /getMediaStatus\(org: string, id: string\) \{\n\s+return this\._media\.model\.media\.findFirst\(\{\n\s+where: \{ id, organizationId: org \},/);
+    assert.match(repository, /getMediaStatus\(org: string, id: string\) \{\n\s+return this\._media\.model\.media\.findFirst\(\{\n\s+where: \{ \.\.\.brandFilter\(\), id, organizationId: org \},/);
   });
 
   it('routes every upload through saveUploadedFile and only videos into the workflow', () => {

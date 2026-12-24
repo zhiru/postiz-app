@@ -1,3 +1,4 @@
+import { brandConnect, brandFilter } from '../profiles/active-brand';
 import { PrismaRepository } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { Injectable } from '@nestjs/common';
 import { SaveMediaInformationDto } from '@gitroom/nestjs-libraries/dtos/media/save.media.information.dto';
@@ -45,6 +46,7 @@ export class MediaRepository {
   ) {
     return this._media.model.media.create({
       data: {
+        ...brandConnect(),
         organization: {
           connect: {
             id: org,
@@ -79,7 +81,7 @@ export class MediaRepository {
 
   startProcessing(org: string, id: string) {
     return this._media.model.media.update({
-      where: { id, organizationId: org },
+      where: { ...brandFilter(), id, organizationId: org },
       data: { status: 'processing', processingError: null },
       select: { id: true, status: true },
     });
@@ -103,7 +105,7 @@ export class MediaRepository {
     }
   ) {
     return this._media.model.media.update({
-      where: { id, organizationId: org },
+      where: { ...brandFilter(), id, organizationId: org },
       data: {
         status: result.error ? 'failed' : 'ready',
         processingError: result.error ? result.error.slice(0, 2000) : null,
@@ -135,7 +137,7 @@ export class MediaRepository {
    */
   getMediaStatus(org: string, id: string) {
     return this._media.model.media.findFirst({
-      where: { id, organizationId: org },
+      where: { ...brandFilter(), id, organizationId: org },
       select: {
         id: true,
         name: true,
@@ -153,9 +155,15 @@ export class MediaRepository {
   /** The live rows for a post's media, so a stale path on the post can be replaced. */
   getMediaByIds(ids: string[]) {
     return this._media.model.media.findMany({
-      where: { id: { in: ids } },
+      where: { ...brandFilter(), id: { in: ids } },
       select: { id: true, path: true, thumbnail: true, alt: true },
     });
+  }
+
+  // IDs absent from this brand can be client-generated or belong elsewhere.
+  // Check existence across scopes only to reject the latter. Never return a path.
+  countExistingMediaIds(ids: string[]) {
+    return this._media.model.media.count({ where: { id: { in: ids } } });
   }
 
   /**
@@ -167,6 +175,7 @@ export class MediaRepository {
   findOwnedMediaIds(org: string, ids: string[]) {
     return this._media.model.media.findMany({
       where: {
+        ...brandFilter(),
         organizationId: org,
         id: { in: ids },
       },
@@ -178,6 +187,7 @@ export class MediaRepository {
   findAiGeneratedMediaIds(org: string, ids: string[]) {
     return this._media.model.media.findMany({
       where: {
+        ...brandFilter(),
         organizationId: org,
         id: { in: ids },
         aiGenerated: true,
@@ -195,6 +205,7 @@ export class MediaRepository {
   findOwnedMediaByPaths(org: string, paths: string[]) {
     return this._media.model.media.findMany({
       where: {
+        ...brandFilter(),
         organizationId: org,
         OR: [{ path: { in: paths } }, { uploadedPath: { in: paths } }],
         deletedAt: null,
@@ -206,6 +217,7 @@ export class MediaRepository {
   getMediaById(id: string) {
     return this._media.model.media.findUnique({
       where: {
+        ...brandFilter(),
         id,
       },
     });
@@ -214,6 +226,7 @@ export class MediaRepository {
   deleteMedia(org: string, id: string) {
     return this._media.model.media.update({
       where: {
+        ...brandFilter(),
         id,
         organizationId: org,
       },
@@ -226,6 +239,7 @@ export class MediaRepository {
   saveMediaInformation(org: string, data: SaveMediaInformationDto) {
     return this._media.model.media.update({
       where: {
+        ...brandFilter(),
         id: data.id,
         organizationId: org,
       },
@@ -278,6 +292,7 @@ export class MediaRepository {
     // sent it is waiting on its status, and its path may still change.
     const query = {
       where: {
+        ...brandFilter(),
         organization: {
           id: org,
         },
@@ -290,6 +305,7 @@ export class MediaRepository {
     const pages = Math.ceil((await this._media.model.media.count(query)) / 18);
     const results = await this._media.model.media.findMany({
       where: {
+        ...brandFilter(),
         organizationId: org,
         deletedAt: null,
         status: { not: 'processing' },

@@ -1,3 +1,4 @@
+import { brandFilter } from '../profiles/active-brand';
 import { PrismaRepository } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { SetsDto } from '@gitroom/nestjs-libraries/dtos/sets/sets.dto';
@@ -17,6 +18,7 @@ export class SetsRepository {
   getSets(orgId: string) {
     return this._sets.model.sets.findMany({
       where: {
+        ...brandFilter(),
         organizationId: orgId,
       },
       orderBy: {
@@ -32,6 +34,7 @@ export class SetsRepository {
   async deleteSet(orgId: string, id: string) {
     const { count } = await this._sets.model.sets.deleteMany({
       where: {
+        ...brandFilter(),
         id,
         organizationId: orgId,
       },
@@ -47,6 +50,7 @@ export class SetsRepository {
     if (!body.id) {
       const { id } = await this._sets.model.sets.create({
         data: {
+          ...brandFilter(),
           organizationId: orgId,
           name: body.name,
           content: body.content,
@@ -58,6 +62,7 @@ export class SetsRepository {
 
     const { count } = await this._sets.model.sets.updateMany({
       where: {
+        ...brandFilter(),
         id: body.id,
         organizationId: orgId,
       },

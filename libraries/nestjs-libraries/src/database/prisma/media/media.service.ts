@@ -197,6 +197,10 @@ export class MediaService {
     return this._mediaRepository.getMediaById(id);
   }
 
+  countExistingMediaIds(ids: string[]) {
+    return ids.length ? this._mediaRepository.countExistingMediaIds(ids) : Promise.resolve(0);
+  }
+
   getMediaByIds(ids: string[]) {
     return ids.length ? this._mediaRepository.getMediaByIds(ids) : Promise.resolve([]);
   }

@@ -1,3 +1,4 @@
+import { brandFilter, brandPostFilter } from '../profiles/active-brand';
 import { PrismaRepository } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { Injectable } from '@nestjs/common';
 import { withPostChannelDisplayName } from '@gitroom/nestjs-libraries/database/prisma/integrations/channel.display.name';
@@ -35,6 +36,7 @@ export class PostMetricsRepository {
   ) {
     return this._post.model.post.findMany({
       where: {
+        ...brandPostFilter(),
         integrationId,
         deletedAt: null,
         parentPostId: null,
@@ -67,6 +69,7 @@ export class PostMetricsRepository {
   }) {
     const posts = await this._post.model.post.findMany({
       where: {
+        ...brandFilter(),
         organizationId: params.organizationId,
         deletedAt: null,
         parentPostId: null,
@@ -81,6 +84,7 @@ export class PostMetricsRepository {
           ? { integrationId: { in: params.integrationIds } }
           : {}),
         integration: {
+          ...brandFilter(),
           deletedAt: null,
           disabled: false,
         },
@@ -119,6 +123,7 @@ export class PostMetricsRepository {
   ) {
     return this._post.model.post.findMany({
       where: {
+        ...brandFilter(),
         ...(organizationId ? { organizationId } : {}),
         deletedAt: null,
         parentPostId: null,
@@ -136,6 +141,7 @@ export class PostMetricsRepository {
             }
           : {}),
         integration: {
+          ...brandFilter(),
           deletedAt: null,
           disabled: false,
           refreshNeeded: false,
@@ -163,6 +169,7 @@ export class PostMetricsRepository {
   ) {
     return this._snapshot.model.postMetricSnapshot.findMany({
       where: {
+        ...brandFilter(),
         organizationId,
         postId,
         capturedDay: {
@@ -185,6 +192,7 @@ export class PostMetricsRepository {
   async getPostForAnalytics(organizationId: string, postId: string) {
     const post = await this._post.model.post.findFirst({
       where: {
+        ...brandPostFilter(),
         id: postId,
         organizationId,
         deletedAt: null,
@@ -220,6 +228,7 @@ export class PostMetricsRepository {
   listIntegrations(organizationId: string, integrationId?: string) {
     return this._integration.model.integration.findMany({
       where: {
+        ...brandFilter(),
         organizationId,
         ...(integrationId ? { id: integrationId } : {}),
         deletedAt: null,
@@ -238,7 +247,7 @@ export class PostMetricsRepository {
   async postIdsCapturedOn(integrationId: string, capturedDay: Date) {
     return (
       await this._snapshot.model.postMetricSnapshot.findMany({
-        where: { integrationId, capturedDay },
+        where: { ...brandFilter(), integrationId, capturedDay },
         select: { postId: true },
       })
     ).map((row) => row.postId);
@@ -247,7 +256,7 @@ export class PostMetricsRepository {
   lastSnapshotAt(integrationIds: string[]) {
     return this._snapshot.model.postMetricSnapshot.groupBy({
       by: ['integrationId'],
-      where: { integrationId: { in: integrationIds } },
+      where: { ...brandFilter(), integrationId: { in: integrationIds } },
       _max: { capturedAt: true },
     });
   }
@@ -255,6 +264,7 @@ export class PostMetricsRepository {
   getIntegration(organizationId: string, integrationId: string) {
     return this._integration.model.integration.findFirst({
       where: {
+        ...brandFilter(),
         id: integrationId,
         organizationId,
         deletedAt: null,

@@ -19,7 +19,12 @@ test('browser round trip keeps the pilot link and refuses a forged or repeated f
     server = this;
     return listen.call(this, 0, '127.0.0.1');
   });
+  const forwarded = [];
   t.mock.method(global, 'fetch', async (destination, options) => {
+    if (destination === 'http://backend:3000/integrations/list') {
+      forwarded.push(options.headers.showprofile);
+      return Response.json({integrations:[]});
+    }
     if (destination === 'http://backend:3000/auth/pilot/google') {
       const input = JSON.parse(options.body);
       assert.deepEqual(input, {nonce:googleNonce, credential:'mock-google-login'});
@@ -161,6 +166,19 @@ test('browser round trip keeps the pilot link and refuses a forged or repeated f
   assert.equal(ok.headers.get('location'),'/piloto?marca=flor&post=card-2');
   assert.match(ok.headers.get('set-cookie'),/^__Host-pq-studio=[0-9a-f]{64}; Path=\/; Secure; HttpOnly/);
   assert.equal((await finish({origin:endpoint,cookie})).status,401);
+  await t.test('a stale workspace never falls back to the default brand', async () => {
+    const session = ok.headers.get('set-cookie').split(';')[0];
+    for (const path of ['integrations/list','posts/list','posts','media','analytics/posts',
+                        'sets','signatures','webhooks','autopost','notifications','notifications/list']) {
+      assert.equal((await request('/api/'+path, {headers:{cookie:session}})).status,403);
+    }
+    for (const brand of ['alpha','beta']) {
+      const reply = await request('/api/integrations/list',{headers:{cookie:session,showprofile:brand}});
+      assert.equal(reply.status,200);
+      assert.deepEqual(await reply.json(),{integrations:[]});
+    }
+    assert.deepEqual(forwarded,['alpha','beta']);
+  });
   const stillPublic = await request('/exclusao-de-dados', {
     headers: {cookie:ok.headers.get('set-cookie').split(';')[0]},
   });

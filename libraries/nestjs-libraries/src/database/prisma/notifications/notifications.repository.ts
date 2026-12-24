@@ -1,5 +1,6 @@
 import { PrismaRepository } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { Injectable } from '@nestjs/common';
+import { brandFilter } from '../profiles/active-brand';
 
 @Injectable()
 export class NotificationsRepository {
@@ -27,6 +28,7 @@ export class NotificationsRepository {
     return {
       total: await this._notifications.model.notifications.count({
         where: {
+          ...brandFilter(),
           organizationId,
           createdAt: {
             gt: lastReadNotifications!,
@@ -43,6 +45,7 @@ export class NotificationsRepository {
   ) {
     return this._notifications.model.notifications.create({
       data: {
+        ...brandFilter(),
         organizationId,
         content,
         ...(link ? { link } : {}),
@@ -59,6 +62,7 @@ export class NotificationsRepository {
   async getNotificationsSince(organizationId: string, since: string) {
     return this._notifications.model.notifications.findMany({
       where: {
+        ...brandFilter(),
         organizationId,
         createdAt: {
           gte: new Date(since),
@@ -76,6 +80,7 @@ export class NotificationsRepository {
   ) {
     return !!(await this._notifications.model.notifications.findFirst({
       where: {
+        ...brandFilter(),
         organizationId,
         content,
         link,
@@ -93,6 +98,7 @@ export class NotificationsRepository {
     const skip = page * limit;
 
     const where = {
+      ...brandFilter(),
       organizationId,
       deletedAt: null as Date | null,
     };
@@ -156,6 +162,7 @@ export class NotificationsRepository {
         },
         take: 10,
         where: {
+          ...brandFilter(),
           organizationId,
         },
         select: {
