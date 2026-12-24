@@ -1,0 +1,9 @@
+User-agent: facebookexternalhit
+Allow: /privacidade$
+Allow: /privacidade/$
+Allow: /exclusao-de-dados$
+Allow: /exclusao-de-dados/$
+Disallow: /
+
+User-agent: *
+Disallow: /

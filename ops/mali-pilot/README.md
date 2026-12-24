@@ -22,6 +22,29 @@ The reader coalesces concurrent checks. It caches normal results for two minutes
 
 For a credential change, replace the encrypted manifest and key together through the trusted provisioner and recreate the reader. To disable network reads, return to the base Compose configuration, recreate only the backend without the socket, then stop the isolated reader. Do not revoke shared credentials. Local media and simulated reviews work independently of the reader.
 
+## Public sign-in help
+
+Ship `public-info.cjs` and `robots.txt` alongside `gateway.cjs` and `login.html` in the gateway
+directory. The read-only routes `/como-entrar`, `/privacidade` and
+`/exclusao-de-dados` contain no identity data or scripts. Verify GET and HEAD
+from outside the application, including after a sign-in. Use the deletion page
+only as a **data deletion instructions URL**. A signed callback for a shared
+provider is a separate integration. Never point its webhook at this page.
+
+The public HTTPS host may intercept `/robots.txt` before it reaches the
+gateway. In that case serve this same file with HTTP 200 as `text/plain`
+at that host only. Keep the shared crawler policy intact. Only
+`facebookexternalhit` can crawl the two exact notice paths, with or
+without a trailing slash. Keep the wildcard group closed. This is a
+crawler preference, never an access control. Return identical notice
+content to visitors and validators. Never use the user agent to grant
+a session, API access, or media access.
+
+Compare the served file with the versioned copy after every host change.
+Check the notices in Meta's Sharing Debugger and the actual deletion URL
+field separately. A 200 in the origin log does not prove acceptance.
+Confirm that signed-out pilot routes still require authentication.
+
 ## Optional sign-in with existing identities
 
 Keep the two original pilot member IDs and role assignments. For email sign-in,
@@ -51,3 +74,15 @@ The private file `private/sso-members.json` must be readable only by the backend
 The reader permits one additional socket operation for this flow, `POST /identity/exchange`. Only the fixed issuer can receive the authorization code and verifier. The reader checks the ID token against the issuer's signing keys and requires a matching verified subject from UserInfo. For a first login use Workspace and link secondary providers from the SSO account page. Login grants no social publishing rights.
 
 Run `node --test ops/mali-pilot/*.spec.cjs` and `pnpm exec tsx --test apps/backend/src/api/routes/pilot-google.spec.ts`. Verify the correct brand is retained, a missing browser cookie and replay fail, manual login remains available, and queues stay empty. To roll back, remove the SSO overlay and recreate just the reader, backend and gateway using the previous release. Keep the original domain and publishing controls in place.
+
+## Preparing a second reviewer
+
+`prepare_binding.py` is an offline check for an operator who already has
+a verified corporate identity and an approved, existing pilot member.
+Use the fixture in `test_binding.py` for the record shape. Provide the
+operator-approved address, authorized domains, active members, verified
+identities, and current mapping through private pipes. The result is a
+candidate for review only. It is not installed automatically. Do not
+log either snapshot, put identities in the repository, or expose the
+helper as an HTTP endpoint. Run `python3 -B -m unittest test_binding.py`
+from this directory using synthetic data.

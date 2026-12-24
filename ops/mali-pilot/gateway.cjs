@@ -15,6 +15,8 @@ if (
 )
   throw Error("Missing pilot settings");
 const reviewers = require("./reviewers.cjs");
+const publicInfo = require("./public-info.cjs");
+const robots = readFileSync(join(__dirname, "robots.txt"), "utf8");
 const login = readFileSync(join(__dirname, "login.html"), "utf8");
 // The private alias mapping is never embedded in a page or client bundle.
 const aliases = process.env.PILOT_EMAIL_MAP
@@ -52,11 +54,15 @@ function enter(res, query, status = 200, message = "") {
         ? '<a class="google mali" href="/entrar/mali' + query.replaceAll("&", "&amp;") +
           '"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx="3"/>' +
           '<path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></svg>Entrar com a conta Mali</a>' +
-          '<p class="hint">No primeiro acesso, use o Google corporativo.</p>' +
+          '<p class="hint">Google da empresa ou rede social já vinculada.</p>' +
+          '<a class="learn" href="/como-entrar">Como entrar com Facebook ou Instagram</a>' +
           '<div class="alternative">ou entre com sua senha</div>'
         : "")
       .replace("<!--google-->", googlePage
-        ? '<a class="google" href="/entrar/google' + query.replaceAll("&", "&amp;") + '">Entrar com Google</a>'
+        ? '<a class="google" href="/entrar/google' + query.replaceAll("&", "&amp;") +
+          '"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="4"/>' +
+          '<path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/></svg>Entrar com Google</a>' +
+          '<p class="hint">Use o Gmail já cadastrado no Mali Posts.</p>'
         : "")
       .replace(
         'action="/entrar"',
@@ -138,7 +144,7 @@ async function identify(req, res, target, query, google = false) {
   attempts.push(now);
   const form = new URLSearchParams((await collect(req, google ? 10000 : 2048)).toString("utf8"));
   const denied = () => enter(res, query, 401, google
-    ? "Não foi possível confirmar esta conta do Google. Confira a conta e tente novamente."
+    ? "Não foi possível confirmar este acesso. Use o mesmo Gmail cadastrado no Mali Posts. Para o Google da empresa, escolha a conta Mali."
     : "Confira o e-mail ou usuário e a senha.");
   let body;
   if (google) {
@@ -657,7 +663,7 @@ async function serve(req, res) {
     const params = new URLSearchParams((await collect(req, 10000)).toString("utf8"));
     const entry = ssoRequests.consume(readCookie(req, sso.browserCookie), params);
     const denied = () => enter(res, entry?.query || "", 401,
-      "Não foi possível confirmar sua conta Mali. Confira a conta escolhida ou entre com sua senha.");
+      "Não foi possível confirmar sua conta Mali. Confira o acesso da empresa. Se você já usava o Gmail no Mali Posts, escolha Entrar com Google.");
     if (!entry?.proof) return denied();
     return signIn(res, entry.target, entry.query, denied, "pilot/sso", entry.proof);
   }
@@ -668,6 +674,19 @@ async function serve(req, res) {
       req.headers.origin !== origin)
   )
     return send(res, 403);
+  const info = publicInfo.get(path.replace(/\/$/, ""));
+  if (info) {
+    if (!read) {
+      res.setHeader("Allow", "GET, HEAD");
+      return send(res, 405);
+    }
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader(
+      "Content-Security-Policy",
+      "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src 'self'; style-src 'unsafe-inline'",
+    );
+    return send(res, 200, info, "text/html; charset=utf-8");
+  }
   const id = (req.headers.cookie || "")
     .split(";")
     .map((c) => c.trim())
@@ -707,7 +726,7 @@ async function serve(req, res) {
         : refuse(res);
   }
   if (read && path === "/robots.txt")
-    return send(res, 200, "User-agent: *\nDisallow: /\n");
+    return send(res, 200, robots);
   if (read && (path === "/favicon.ico" || path === "/branding/mali-icon.svg"))
     return media(req, res, "/branding/mali-icon.svg");
   if (

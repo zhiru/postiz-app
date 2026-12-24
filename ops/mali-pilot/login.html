@@ -50,7 +50,7 @@
         font-size: 20px;
         font-weight: 750;
         letter-spacing: -0.6px;
-        margin-bottom: 34px;
+        margin-bottom: 22px;
       }
       header small {
         margin-left: auto;
@@ -69,7 +69,7 @@
         line-height: 1.16;
       }
       p {
-        margin: 9px 0 22px;
+        margin: 9px 0 16px;
         color: #495a74;
         font-size: 15px;
       }
@@ -106,11 +106,14 @@
       }
       .google {
         display: flex;
+        gap: 0.5rem;
+        padding: 9px;
+        text-align: center;
         justify-content: center;
         align-items: center;
         margin-top: 12px;
         min-height: 48px;
-        font-weight: 600;
+        font-weight: 650;
         color: #12203a;
         text-decoration: none;
         border-radius: 12px;
@@ -118,19 +121,45 @@
       }
       .google:hover { background: #f5f7fb; }
       .mali {
-        gap: 0.5rem;
         background: #eaf1ff;
         border-color: #ccddff;
         color: #1443a6;
-        text-align: center;
-        padding: 9px;
       }
       .mali:hover { background: #dae8ff; }
       .hint, .alternative {
-        margin: 8px 0 0;
+        margin: 6px 0 0;
         text-align: center;
         font-size: 13px;
         color: #495d7b;
+      }
+      nav, nav a, .learn {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      nav {
+        flex-wrap: wrap;
+        column-gap: 16px;
+        margin-top: 8px;
+      }
+      nav a, .learn {
+        min-height: 44px;
+        text-underline-offset: 3px;
+        font-weight: 600;
+        text-align: center;
+        font-size: 14px;
+        color: #1449bf;
+      }
+      .learn {
+        padding: 6px 0;
+      }
+      .learn + .alternative {
+        margin-top: 4px;
+      }
+      @media (max-width: 365px) {
+        header { gap: 6px; font-size: 17px; }
+        header small { font-size: 11px; padding-inline: 6px; }
+        header img { width: 26px; height: 26px; }
       }
       .alternative {
         display: flex;
@@ -188,6 +217,7 @@
           Entre para revisar as publicações da sua marca.
         </p>
         <!--error-->
+        <!--google-->
         <!--mali-->
         <form method="post" action="/entrar">
           <label for="user">E-mail ou usuário</label>
@@ -217,7 +247,6 @@
             >Entrar
           </button>
         </form>
-        <!--google-->
       </article>
       <aside>
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -227,6 +256,11 @@
         >Ambiente de teste. As alterações ficam salvas aqui. Nenhum conteúdo vai
         para as redes sociais.
       </aside>
+      <nav aria-label="Informações da conta">
+        <a href="/privacidade">Privacidade</a>
+        <a href="/exclusao-de-dados">Exclusão de dados</a>
+        <a href="https://grupomali.com.br/termos-de-uso/">Termos de uso</a>
+      </nav>
     </main>
   </body>
 </html>

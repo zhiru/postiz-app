@@ -10,9 +10,9 @@ test('browser round trip keeps the pilot link and refuses a forged or repeated f
   for (const [name,value] of Object.entries({
     PILOT_MALI_SSO:'true', PILOT_DB:'postqueen_qa', PILOT_ORIGIN:origin,
     PILOT_REVIEWERS:'alice,bob', PILOT_PROFILE:'00000000-0000-0000-0000-000000000001',
-    PILOT_EMAIL_MAP:'', PILOT_GOOGLE_CLIENT_ID:'',
+    PILOT_EMAIL_MAP:'', PILOT_GOOGLE_CLIENT_ID:'12345-fixture.apps.googleusercontent.com',
   })) process.env[name] = value;
-  let server, calls = 0, challenge;
+  let server, calls = 0, googleCalls = 0, challenge, googleNonce;
   const listen = http.Server.prototype.listen;
   const originalFetch = global.fetch;
   t.mock.method(http.Server.prototype, 'listen', function() {
@@ -20,6 +20,12 @@ test('browser round trip keeps the pilot link and refuses a forged or repeated f
     return listen.call(this, 0, '127.0.0.1');
   });
   t.mock.method(global, 'fetch', async (destination, options) => {
+    if (destination === 'http://backend:3000/auth/pilot/google') {
+      const input = JSON.parse(options.body);
+      assert.deepEqual(input, {nonce:googleNonce, credential:'mock-google-login'});
+      googleCalls++;
+      return new Response(null,{status:204,headers:{'set-cookie':'auth=fixture; HttpOnly; Secure'}});
+    }
     assert.equal(destination, 'http://backend:3000/auth/pilot/sso');
     const body = JSON.parse(options.body);
     assert.equal(body.nonce, challenge.get('nonce'));
@@ -36,7 +42,108 @@ test('browser round trip keeps the pilot link and refuses a forged or repeated f
   });
   const dest = '?ir=piloto&marca=flor&post=card-2';
   const page = await request('/entrar'+dest);
-  assert.ok((await page.text()).includes('/entrar/mali?ir=piloto&amp;marca=flor&amp;post=card-2'));
+  const entry = await page.text();
+  assert.ok(entry.includes('/entrar/mali?ir=piloto&amp;marca=flor&amp;post=card-2'));
+  for (const link of ['/privacidade', '/exclusao-de-dados', '/como-entrar', 'https://grupomali.com.br/termos-de-uso/'])
+    assert.ok(entry.includes('href="'+link+'"'));
+  await t.test('public help is read-only and never handled as a sign-in or a review link', async () => {
+    for (const [path, term] of [
+      ['/privacidade', 'Mali Login'],
+      ['/exclusao-de-dados', 'mailto:contato@grupomali.com.br?subject='],
+      ['/como-entrar', 'Vincular Instagram'],
+    ]) {
+      const response = await request(path);
+      assert.equal(response.status,200);
+      assert.equal(response.headers.get('set-cookie'),null);
+      assert.equal(response.headers.get('location'),null);
+      assert.equal(response.headers.get('referrer-policy'),'no-referrer');
+      assert.match(response.headers.get('content-type'),/^text\/html; charset=utf-8/);
+      assert.match(response.headers.get('content-security-policy'),/default-src 'none'/);
+      const text = await response.text();
+      assert.match(text,/<html lang="pt-BR">/);
+      assert.ok(text.includes(term));
+      assert.doesNotMatch(text,/<(?:form|script)\b|@pilot\.invalid/i);
+      const other = await request(path+'/?code=not-a-login&ir=piloto&marca=flor', {
+        headers: {cookie:'__Host-pq-studio=fake'},
+      });
+      assert.equal(await other.text(),text);
+      const head = await request(path,{method:'HEAD'});
+      assert.equal(head.status,200);
+      assert.equal(await head.text(),'');
+      assert.equal((await request(path,{method:'POST',headers:{origin}})).status,405);
+      assert.equal((await request(path,{method:'POST'})).status,403);
+    }
+    assert.equal((await request('/privacidade/outro')).status,303);
+    assert.equal((await request('/privacidade%2F')).status,400);
+    assert.equal((await request('/api/privacidade')).status,401);
+    assert.equal((await request('/piloto')).status,303);
+    assert.equal(calls,0);
+  });
+  await t.test('only the Facebook validator may crawl the two public notices', async () => {
+    const expected = [
+      'User-agent: facebookexternalhit',
+      'Allow: /privacidade$',
+      'Allow: /privacidade/$',
+      'Allow: /exclusao-de-dados$',
+      'Allow: /exclusao-de-dados/$',
+      'Disallow: /',
+      '',
+      'User-agent: *',
+      'Disallow: /',
+      '',
+    ].join('\n');
+    for (const agent of ['facebookexternalhit/1.1', 'OtherBot']) {
+      const response = await request('/robots.txt', { headers: { 'user-agent': agent } });
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('content-type'), /^text\/plain/);
+      assert.equal(response.headers.get('set-cookie'), null);
+      assert.equal(await response.text(), expected);
+    }
+    const head = await request('/robots.txt', { method: 'HEAD' });
+    assert.equal(head.status, 200);
+    assert.equal(await head.text(), '');
+    const headers = { 'user-agent': 'facebookexternalhit/1.1', range: 'bytes=0-524288' };
+    for (const path of ['/privacidade', '/exclusao-de-dados']) {
+      const notice = await request(path, { headers });
+      assert.equal(notice.status, 200);
+      assert.equal(await notice.text(), await (await request(path)).text());
+    }
+    assert.equal((await request('/piloto', { headers })).status, 303);
+    assert.equal((await request('/api/privacidade', { headers })).status, 401);
+    assert.equal(calls, 0);
+  });
+  await t.test('direct Google is separate from Workspace and keeps the intended brand', async () => {
+    assert.ok(entry.includes('/entrar/google?ir=piloto&amp;marca=flor&amp;post=card-2'));
+    assert.ok(entry.indexOf('/entrar/google') < entry.indexOf('/entrar/mali'));
+    assert.match(entry,/Gmail já cadastrado/);
+    assert.match(entry,/Google da empresa/);
+    const path='/entrar/google'+dest;
+    const google=await request(path);
+    assert.equal(google.status,200);
+    assert.equal(google.headers.get('cross-origin-opener-policy'),'same-origin-allow-popups');
+    const html=await google.text();
+    assert.match(html,/id="google-result" method="post"/);
+    assert.match(html,/mesmo Gmail/);
+    assert.ok(html.includes('href="/entrar?ir=piloto&amp;marca=flor&amp;post=card-2"'));
+    assert.ok(!html.includes('{{'));
+    const js=html.match(/<script nonce="([^"]+)">([\s\S]+?)<\/script>/);
+    assert.ok(google.headers.get('content-security-policy').includes("'nonce-"+js[1]+"'"));
+    assert.doesNotThrow(()=>new (require('node:vm').Script)(js[2]));
+    googleNonce=html.match(/name="nonce" value="([0-9a-f]{64})"/)[1];
+    const cookie=google.headers.get('set-cookie').split(';')[0];
+    const post=(headers)=>request(path,{method:'POST',headers,body:new URLSearchParams({
+      nonce:googleNonce,credential:'mock-google-login',
+    })});
+    assert.equal((await post({origin:'https://another.test',cookie})).status,403);
+    assert.equal((await post({origin})).status,401);
+    assert.equal(googleCalls,0);
+    const accepted=await post({origin,cookie});
+    assert.equal(accepted.status,303);
+    assert.equal(accepted.headers.get('location'),'/piloto?marca=flor&post=card-2');
+    assert.equal((await post({origin,cookie})).status,401);
+    assert.equal(googleCalls,1);
+    assert.equal(calls,0);
+  });
   const start = await request('/entrar/mali'+dest);
   assert.equal(start.status,303);
   const location = new URL(start.headers.get('location'));
@@ -54,6 +161,12 @@ test('browser round trip keeps the pilot link and refuses a forged or repeated f
   assert.equal(ok.headers.get('location'),'/piloto?marca=flor&post=card-2');
   assert.match(ok.headers.get('set-cookie'),/^__Host-pq-studio=[0-9a-f]{64}; Path=\/; Secure; HttpOnly/);
   assert.equal((await finish({origin:endpoint,cookie})).status,401);
+  const stillPublic = await request('/exclusao-de-dados', {
+    headers: {cookie:ok.headers.get('set-cookie').split(';')[0]},
+  });
+  assert.equal(stillPublic.status,200);
+  assert.equal(stillPublic.headers.get('set-cookie'),null);
+  assert.equal(await stillPublic.text(),await (await request('/exclusao-de-dados')).text());
   const again = await request('/entrar/mali'+dest);
   const retryState = new URL(again.headers.get('location')).searchParams.get('state');
   const canceled = await request(callback,{

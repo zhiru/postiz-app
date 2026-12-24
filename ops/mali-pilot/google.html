@@ -12,7 +12,10 @@
       h1 { margin: 6px 0; font-size: 25px }
       p { color: #495a74; margin: 0 auto 22px }
       a { color: #154fd6; display: inline-block; margin-top: 20px; padding: 10px }
-      #login { display: flex; justify-content: center; min-height: 44px }
+      #login { display: flex; justify-content: center; min-height: 44px; overflow-wrap: anywhere }
+      .tip { margin: 20px 0 0; font-size: 14px }
+      a { min-height: 24px; font-weight: 600 }
+      @media (max-width: 360px) { main { padding-inline: 14px } }
       a:focus-visible { outline: 3px solid #327cff; outline-offset: 2px }
     </style>
   </head>
@@ -20,32 +23,45 @@
     <main>
       <img width="42" height="42" alt="" src="/branding/mali-icon.svg" />
       <h1>Mali Posts</h1>
-      <p>Escolha a conta do Google vinculada ao seu acesso de teste.</p>
+      <p>Escolha o mesmo Gmail que você já usa no Mali Posts.</p>
       <div id="login" aria-live="polite">Carregando o acesso do Google…</div>
-      <form method="post">
+      <form id="google-result" method="post">
         <input type="hidden" name="nonce" value="{{nonce}}" />
         <input type="hidden" name="credential" />
       </form>
+      <noscript>Ative o JavaScript no navegador para usar o Google.</noscript>
+      <p class="tip">Se a janela não abrir, use o Safari ou o Chrome e tente novamente. Para entrar com o Google da empresa, volte e escolha a conta Mali.</p>
       <a href="/entrar{{query}}">Voltar ao login</a>
     </main>
     <script nonce="{{script}}">
       const box = document.getElementById("login");
       const load = document.createElement("script");
       load.src = "https://accounts.google.com/gsi/client";
-      load.onerror = () => { box.textContent = "Não foi possível carregar o Google. Volte ao login e tente novamente."; };
+      const fail = () => {
+        box.setAttribute("role", "alert");
+        box.textContent = "Não foi possível abrir o Google. Volte ao login e tente novamente.";
+      };
+      load.onerror = fail;
       load.onload = () => {
-        google.accounts.id.initialize({
+        const id = window.google?.accounts?.id;
+        if (!id) return fail();
+        id.initialize({
           client_id: "{{client}}",
           nonce: "{{nonce}}",
           auto_select: false,
-          callback: ({credential}) => {
-            const form = document.forms[0];
+          callback: (result) => {
+            const credential = result?.credential;
+            if (typeof credential !== "string" || !credential) return fail();
+            const form = document.getElementById("google-result");
             form.elements.credential.value = credential;
             form.requestSubmit();
           }
         });
         box.textContent = "";
-        google.accounts.id.renderButton(box, {locale: "pt-BR", size: "large", shape: "pill"});
+        id.renderButton(box, {
+          locale: "pt-BR", size: "large", shape: "pill",
+          width: Math.min(350, box.clientWidth)
+        });
       };
       document.head.append(load);
     </script>
