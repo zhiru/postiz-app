@@ -34,9 +34,6 @@ const libraries = '../../../../../../libraries/nestjs-libraries/src/';
 const controller = read('./public.integrations.controller.ts');
 const media = read(`${libraries}database/prisma/media/media.service.ts`);
 const posts = read(`${libraries}database/prisma/posts/posts.service.ts`);
-const postsRepository = read(
-  `${libraries}database/prisma/posts/posts.repository.ts`
-);
 const editor = read(
   '../../../../../frontend/src/components/new-launch/editor.tsx'
 );
@@ -130,15 +127,88 @@ describe("type 'update' only changes a post that exists", () => {
     );
   });
 
-  it('still creates a comment added while editing', () => {
-    // The composer gives a new thread item an id of its own making, which
-    // matches no row. Only the first entry is checked, so the upsert still
-    // creates it.
+  it('still creates a comment added while editing', async () => {
     assert.match(editor, /id: makeId\(10\),/);
-    assert.match(
-      postsRepository,
-      /where: \{\s*\.\.\.brandPostFilter\(\),\s*id: value\.id \|\| uuidv4\(\),\s*\},\s*create:/
+    const { PostsRepository } = await import(
+      `${libraries}database/prisma/posts/posts.repository.ts`
     );
+    const { inBrand } = await import(
+      `${libraries}database/prisma/profiles/active-brand.ts`
+    );
+    const revision = new Date();
+    const writes: any[] = [];
+    const post = {
+      findFirst: async () => null,
+      findUnique: async ({ where }: any) =>
+        where.id === 'parent'
+          ? {
+              organizationId: 'org',
+              profileId: 'brand',
+              updatedAt: revision,
+              state: 'DRAFT',
+            }
+          : null,
+      update: async ({ where }: any) => {
+        assert.equal(where.id, 'parent');
+        assert.equal(where.publishClaim, null);
+        assert.equal(where.updatedAt, revision);
+        return { id: where.id };
+      },
+      upsert: async (args: any) => {
+        writes.push(args);
+        return { id: args.where.id };
+      },
+    };
+    const repo = Object.assign(Object.create(PostsRepository.prototype), {
+      _post: { model: { post } },
+      _tagsPosts: {
+        model: { tagsPosts: { deleteMany: async () => ({ count: 0 }) } },
+      },
+    });
+    const save = (mode: 'draft' | 'update') =>
+      repo.createOrUpdatePost(
+        mode,
+        'org',
+        revision.toISOString(),
+        {
+          integration: { id: 'ig' },
+          value: [
+            { id: 'parent', content: 'Post' },
+            { id: 'newComment', content: 'Reply' },
+          ],
+        },
+        [],
+        'WEB',
+      );
+    await save('update');
+    assert.deepEqual(
+      writes.map((w) => w.where.id),
+      ['parent', 'newComment'],
+    );
+    assert.equal(writes[1].create.content, 'Reply');
+    assert.deepEqual(writes[1].create.parentPost.connect, { id: 'parent' });
+    writes.length = 0;
+
+    const previous = process.env.MALI_PRODUCTION;
+    try {
+      process.env.MALI_PRODUCTION = 'true';
+      await inBrand('brand', () => save('draft'));
+    } finally {
+      if (previous === undefined) delete process.env.MALI_PRODUCTION;
+      else process.env.MALI_PRODUCTION = previous;
+    }
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0].where, {
+      id: 'newComment',
+      profileId: 'brand',
+      integration: { profileId: 'brand' },
+      publishClaim: null,
+    });
+    assert.equal(writes[0].create.content, 'Reply');
+    assert.deepEqual(writes[0].create.parentPost.connect, {
+      id: 'parent',
+      profileId: 'brand',
+    });
   });
 });
 

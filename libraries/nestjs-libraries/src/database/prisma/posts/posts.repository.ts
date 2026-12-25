@@ -52,6 +52,14 @@ const searchableText = (content: string) =>
     .toLowerCase()
     .replace(/\u0307/g, '');
 
+// A native draft save, move or sweep must never overtake a workspace
+// delivery that was reserved between validation and the write.
+function editablePost() {
+  return process.env.MALI_PRODUCTION === 'true' && brandFilter().profileId
+    ? { publishClaim: null }
+    : {};
+}
+
 @Injectable()
 export class PostsRepository {
   constructor(
@@ -781,7 +789,7 @@ export class PostsRepository {
   async deletePost(orgId: string, group: string) {
     await this._post.model.post.updateMany({
       where: {
-        ...brandPostFilter(),
+        ...editablePost(), ...brandPostFilter(),
         organizationId: orgId,
         group,
       },
@@ -1152,7 +1160,7 @@ export class PostsRepository {
   /** QUEUE → DRAFT for panel unschedule; clears release metadata like schedule path. */
   async setPostDraft(id: string) {
     return this._post.model.post.update({
-      where: { ...brandPostFilter(), id },
+      where: { ...editablePost(), ...brandPostFilter(), id },
       data: {
         state: 'DRAFT',
         releaseId: null,
@@ -1180,7 +1188,7 @@ export class PostsRepository {
   ) {
     return this._post.model.post.update({
       where: {
-        ...brandPostFilter(),
+        ...editablePost(), ...brandPostFilter(),
         organizationId: orgId,
         id,
       },
@@ -1313,10 +1321,11 @@ export class PostsRepository {
       // and overwrites its content. An id that matches nothing is fine: it
       // falls through to create, inside the caller's own organization.
       let wasPublished = false;
+      let editing: Date | undefined;
       if (value.id) {
         const existing = await this._post.model.post.findUnique({
           where: { id: value.id },
-          select: { organizationId: true, profileId: true, state: true },
+          select: { organizationId: true, profileId: true, state: true, updatedAt: true },
         });
 
         const { profileId } = brandFilter();
@@ -1328,6 +1337,7 @@ export class PostsRepository {
           throw new Error('Post not found');
         }
         wasPublished = existing?.state === 'PUBLISHED';
+        if (existing && editablePost().publishClaim === null) editing = existing.updatedAt;
       }
 
       // Only the first post of the thread is commented on, so only it
@@ -1399,27 +1409,28 @@ export class PostsRepository {
         },
       });
 
-      posts.push(
-        await this._post.model.post.upsert({
-          where: {
-            ...brandPostFilter(),
-            id: value.id || uuidv4(),
-          },
-          create: { ...updateData('create') },
-          update: {
-            ...updateData('update'),
-            ...(inPlace
-              ? {}
-              : {
-                  lastMessage: {
-                    disconnect: true,
-                  },
-                  submittedForOrder: {
-                    disconnect: true,
-                  },
-                }),
-          },
-        })
+      const updates = {
+        ...updateData('update'),
+        ...(!inPlace ? {
+          lastMessage: { disconnect: true },
+          submittedForOrder: { disconnect: true },
+        } : {}),
+      };
+      const where = {
+        ...brandPostFilter(),
+        ...editablePost(),
+        id: value.id || uuidv4(),
+      };
+      posts.push(editing
+        ? await this._post.model.post.update({
+            where: { ...where, updatedAt: editing, deletedAt: null, organizationId: orgId, state: { in: ['DRAFT', 'ERROR'] } },
+            data: updates,
+          })
+        : await this._post.model.post.upsert({
+            where,
+            create: { ...updateData('create') },
+            update: updates,
+          })
       );
 
       if (posts.length === 1) {
@@ -1486,6 +1497,7 @@ export class PostsRepository {
       await this._post.model.post.updateMany({
         where: {
           ...brandPostFilter(),
+          ...editablePost(),
           // `group` comes straight from the request body. Without this filter
           // any caller could soft-delete every post in another organization's
           // group. deletePost() a few hundred lines up already scopes the same
@@ -1507,6 +1519,7 @@ export class PostsRepository {
       await this._post.model.post.updateMany({
         where: {
           ...brandPostFilter(),
+          ...editablePost(),
           // Like the sweep above: `group` comes from the request.
           organizationId: orgId,
           group: body.group,

@@ -99,7 +99,11 @@ export class StudioRepository {
         timeout: 12000,
       });
     } catch (e: any) {
-      if (['P2034', 'P2002', 'P2025'].includes(e?.code))
+      // PostgreSQL can report the serialization failure at COMMIT. The
+      // driver adapter then surfaces it directly, without a Prisma code.
+      if (['P2034', 'P2002', 'P2025'].includes(e?.code) ||
+          e?.cause?.originalCode === '40001' ||
+          e?.cause?.kind === 'TransactionWriteConflict')
         throw new ConflictException(
           'Os dados mudaram. Atualize a tela para conferir.',
         );

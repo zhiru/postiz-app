@@ -32,6 +32,8 @@ import { RepeatComponent } from '@gitroom/frontend/components/launches/repeat.co
 import { canJustUpdateDate } from '@gitroom/frontend/components/launches/calendar.drop';
 import { TagsComponent } from '@gitroom/frontend/components/launches/tags.component';
 import { useToaster } from '@gitroom/react/toaster/toaster';
+import { confirmStudioPublication } from '@gitroom/frontend/components/mali/confirm-publication';
+import { selectedProfile } from '@gitroom/helpers/utils/custom.fetch.func';
 import { deleteDialog } from '@gitroom/react/helpers/delete.dialog';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
@@ -171,6 +173,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
   // Full screen keeps write | preview | AI as three columns.
   const tabbedRail = !compactChrome && !maximized;
   const previewRevealedRef = useRef(false);
+  const instagramRequest = useRef<string | null>(null);
   const ref = useRef(null);
   const existingData = useExistingData();
   const copilotThread = useComposerThread();
@@ -623,6 +626,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
   const schedule = useCallback(
     (type: 'draft' | 'now' | 'schedule' | 'update') => async () => {
       let republish = false;
+      let agreedNow = type === 'now';
       // The channels saved as another type than `type`, when the post was
       // saved with other channels (upstream 003a77eb). A post on one channel
       // never sets any, and saves as `type` as it always has.
@@ -1009,6 +1013,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
         if (!postNow) {
           return;
         }
+        agreedNow = true;
       }
 
       setLoading(true);
@@ -1241,7 +1246,9 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
 
       let shortLink = false;
 
-      if (!dummy && shortlinkPreference !== 'NO') {
+      const liveWorkspace = process.env.NEXT_PUBLIC_MALI_PRODUCTION === 'true' &&
+        !dummy && !addEditSets && type !== 'draft';
+      if (!dummy && !liveWorkspace && shortlinkPreference !== 'NO') {
         const shortLinkResponse = await fetch('/posts/should-shortlink', {
           method: 'POST',
           body: JSON.stringify({
@@ -1314,34 +1321,23 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
               ),
             };
 
+      let delivery: { profile: string; body: string } | undefined;
       if (
         process.env.NEXT_PUBLIC_MALI_PRODUCTION === 'true' &&
         !dummy && !addEditSets && requests.some((r) => r.type !== 'draft')
       ) {
-        setLoading(false);
-        // Only an explicit second confirmation on the Story page can send.
-        // Never drop a channel or implicitly publish an edited draft.
-        const post = posts[0];
-        const slide = post?.value?.[0];
-        const image = slide?.image?.[0];
-        if (type === 'now' && posts.length === 1 && requests.length === 1 &&
-            savedType === 'now' && !existingData?.posts?.[0]?.id && !hasSiblings && !republish && !repeater &&
-            post.settings.post_type === 'story' && !post.automationId &&
-            post.value.length === 1 && slide.image.length === 1 && image?.id &&
-            /\.(png|jpe?g)$/i.test(image.path) && !slide.content?.replace(/<[^>]*>/g, '').trim()) {
-          const query = new URLSearchParams({ media: image.id, channel: post.integration.id });
-          // Retain the original editor if the selected channel cannot publish.
-          const options = await fetch('/studio/stories?' + query.toString()).then(
-            (r) => r.ok ? r.json() : null
-          ).catch((): null => null);
-          if (options?.channel?.id === post.integration.id &&
-              options.images?.some((item: { id: string }) => item.id === image.id)) {
-            location.assign('/stories?' + query.toString());
-            return;
-          }
+        delivery = await confirmStudioPublication({
+          post: posts[0], savedType, previous: existingData.posts?.[0],
+          time: dateOf(posts[0]?.integration.id).utc().toISOString(),
+          tags, request: instagramRequest, agreedNow,
+          single: posts.length === 1 && requests.length === 1 &&
+            !hasSiblings && !republish && !repeater,
+          t, fetch, warn: (message) => toaster.show(message, 'warning'),
+        });
+        if (!delivery) {
+          setLoading(false);
+          return;
         }
-        toaster.show(t('ml_draft_only', 'Save as a draft. Use Instagram Stories to publish a single photo to an enabled account.'), 'warning');
-        return;
       }
 
       // Last before the save: what a network that bills each post takes
@@ -1398,6 +1394,20 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
         let savedSome = false;
         if (addEditSets) {
           addEditSets(data);
+        } else if (delivery) {
+          if (selectedProfile() !== delivery.profile) {
+            setLoading(false);
+            return;
+          }
+          response = await fetch('/studio/instagram', {
+            method: 'POST',
+            body: delivery.body,
+          }).catch((): Response => new Response(null, {status: 503}));
+          if (response.status >= 500) {
+            setLoading(false);
+            toaster.show(t('ml_ig_unknown', 'The request was not confirmed. Check the calendar before trying again.'), 'warning');
+            return;
+          }
         } else {
           for (const request of requests) {
             response = await fetch('/posts', {

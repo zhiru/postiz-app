@@ -1,5 +1,7 @@
 import {
   Body,
+  BadRequestException,
+  UseInterceptors,
   Controller,
   Get,
   Header,
@@ -18,7 +20,12 @@ import {
   ProfileManage,
   SkipProfileAccess,
 } from '@gitroom/nestjs-libraries/services/auth/profile-access/profile-access.decorators';
-import { getOrgRole } from '@gitroom/nestjs-libraries/user/org.role';
+import { studioActor, WorkspacePublicationPolicy } from './studio.actor';
+import { WorkspaceBrandInterceptor } from '@gitroom/nestjs-libraries/services/auth/profile-access/profile-access.guard';
+import { CheckPolicies } from '@gitroom/backend/services/auth/permissions/permissions.ability';
+import { AuthorizationActions, Sections } from '@gitroom/backend/services/auth/permissions/permission.exception.class';
+import { StudioInstagramService } from '@gitroom/nestjs-libraries/database/prisma/studio/studio-instagram.service';
+import { PostsService } from '@gitroom/nestjs-libraries/database/prisma/posts/posts.service';
 import {
   StudioRepository,
   ActorScope,
@@ -63,6 +70,8 @@ import { StudioStoryService } from '@gitroom/nestjs-libraries/database/prisma/st
 
 export const studioProviders = [
   StudioStoryService,
+  StudioInstagramService,
+  { provide: WorkspacePublicationPolicy, useExisting: StudioInstagramService },
   StudioRepository,
   ReviewLinksRepository,
   ReviewLinksService,
@@ -84,24 +93,7 @@ const validate = new ValidationPipe({
   forbidNonWhitelisted: true,
 });
 const Actor = createParamDecorator(
-  (_: unknown, c: ExecutionContext): ActorScope => {
-    const r = c.switchToHttp().getRequest();
-    if (
-      !r.profile?.id ||
-      !r.user?.id ||
-      !r.org?.id ||
-      r.profile.organizationId !== r.org.id ||
-      !r.profileRole
-    )
-      throw new ForbiddenException();
-    return {
-      organizationId: r.org.id,
-      profileId: r.profile.id,
-      userId: r.user.id,
-      role: r.profileRole,
-      orgRole: getOrgRole(r.org),
-    };
-  },
+  (_: unknown, c: ExecutionContext): ActorScope => studioActor(c.switchToHttp().getRequest()),
 );
 @Controller('/studio')
 @MaliProfileScope('selected')
@@ -117,7 +109,30 @@ export class StudioController {
     private readonly social: StudioSocialService,
     private readonly alerts: StudioStatusService,
     private readonly stories: StudioStoryService,
+    private readonly instagram: StudioInstagramService,
+    private readonly postsService: PostsService,
   ) {}
+  @Get('/instagram')
+  @ProfileManage()
+  instagramTarget(@Actor() s: ActorScope, @Query('postId') id?: string) {
+    return this.instagram.options(s, id);
+  }
+  @Post('/instagram')
+  @ProfileManage()
+  @UseInterceptors(WorkspaceBrandInterceptor)
+  @CheckPolicies([AuthorizationActions.Create, Sections.POSTS_PER_MONTH])
+  instagramSchedule(@Actor() s: ActorScope, @Body() input: unknown) {
+    return this.instagram.schedule(s, input, async b => {
+      const checks = await this.postsService.validatePosts(s.organizationId, [{
+        integration: {id:b.channel.id},
+        settings: {...b.settings, __type:'instagram'},
+        value: [{content:b.content, image:b.images.map(m=>({path:m.path,thumbnail:m.thumbnail||undefined}))}],
+      }]);
+      const item=checks[0];
+      if(checks.length !== 1 || !item.valid || item.emptyContent || item.tooLong || item.errors!==true)
+        throw new BadRequestException(item?.settingsError || (typeof item?.errors==='string' ? item.errors : 'Revise o conteúdo no editor.'));
+    });
+  }
   @Get('/stories')
   @ProfileManage()
   storyOptions(@Actor() s: ActorScope, @Query('media') media?: string) {

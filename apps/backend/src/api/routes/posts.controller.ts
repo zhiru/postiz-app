@@ -1,6 +1,9 @@
 import { WorkspaceBrand } from '@gitroom/nestjs-libraries/services/auth/profile-access/profile-access.guard';
 import {
   Body,
+  BadRequestException,
+  Optional,
+  Req,
   Controller,
   Delete,
   Get,
@@ -25,7 +28,8 @@ import { ApiTags } from '@nestjs/swagger';
 import { GeneratorDto } from '@gitroom/nestjs-libraries/dtos/generator/generator.dto';
 import { CreateGeneratedPostsDto } from '@gitroom/nestjs-libraries/dtos/generator/create.generated.posts.dto';
 import { AgentGraphService } from '@gitroom/nestjs-libraries/agent/agent.graph.service';
-import { Response } from 'express';
+import { Request, Response } from 'express';
+import { studioActor, WorkspacePublicationPolicy } from './studio.actor';
 import { GetUserFromRequest } from '@gitroom/nestjs-libraries/user/user.from.request';
 import { ShortLinkService } from '@gitroom/nestjs-libraries/short-linking/short.link.service';
 import { CreateTagDto } from '@gitroom/nestjs-libraries/dtos/posts/create.tag.dto';
@@ -51,7 +55,8 @@ export class PostsController {
   constructor(
     private _postsService: PostsService,
     private _agentGraphService: AgentGraphService,
-    private _shortLinkService: ShortLinkService
+    private _shortLinkService: ShortLinkService,
+    @Optional() private readonly delivery?: WorkspacePublicationPolicy
   ) {}
 
   @Get('/:id/statistics')
@@ -276,8 +281,14 @@ export class PostsController {
   @CheckPolicies([AuthorizationActions.Create, Sections.POSTS_PER_MONTH])
   async createPost(
     @GetOrgFromRequest() org: Organization,
-    @Body() rawBody: any
+    @Body() rawBody: any,
+    @Req() request?: Request
   ) {
+    if (this.delivery?.enabled()) {
+      if (rawBody?.type !== 'draft' || !request)
+        throw new BadRequestException('Confirme a publicação no editor.');
+      await this.delivery.guardDraft(studioActor(request), rawBody.posts);
+    }
     // Server-side validation — never trust the client to have validated.
     const validation = await this._postsService.validatePosts(
       org.id,
@@ -359,10 +370,16 @@ export class PostsController {
   }
 
   @Delete('/:group')
-  deletePost(
+  async deletePost(
     @GetOrgFromRequest() org: Organization,
-    @Param('group') group: string
+    @Param('group') group: string,
+    @Req() request?: Request
   ) {
+    if (this.delivery?.enabled()) {
+      if (!request) throw new BadRequestException();
+      const handled = await this.delivery.calendar(studioActor(request), { group }, 'delete');
+      if (handled) return handled;
+    }
     return this._postsService.deletePost(org.id, group);
   }
 
@@ -375,24 +392,40 @@ export class PostsController {
   }
 
   @Put('/:id/date')
-  changeDate(
+  async changeDate(
     @GetOrgFromRequest() org: Organization,
     @Param('id') id: string,
     @Body('date') date: string,
     // 'update' is the safe default: clients that don't send an action must
     // never requeue (and thereby republish) a post by accident
     @Body('action') action: 'schedule' | 'update' = 'update',
-    @Body('republish') republish = false
+    @Body('republish') republish = false,
+    @Req() request?: Request
   ) {
+    if (this.delivery?.enabled()) {
+      if (!request) throw new BadRequestException();
+      if ((action !== 'update' && action !== 'schedule') || typeof date !== 'string')
+        throw new BadRequestException('Data ou ação inválida.');
+      const handled = await this.delivery.calendar(studioActor(request), { id }, action, date);
+      if (handled) return handled;
+    }
     return this._postsService.changeDate(org.id, id, date, action, republish);
   }
 
   @Put('/:id/status')
-  changeStatus(
+  async changeStatus(
     @GetOrgFromRequest() org: Organization,
     @Param('id') id: string,
-    @Body() body: ChangePostStatusDto
+    @Body() body: ChangePostStatusDto,
+    @Req() request?: Request
   ) {
+    if (this.delivery?.enabled()) {
+      if (!request) throw new BadRequestException();
+      if (body?.status !== 'draft' && body?.status !== 'schedule')
+        throw new BadRequestException('Ação inválida.');
+      const handled = await this.delivery.calendar(studioActor(request), { id }, body.status);
+      if (handled) return handled;
+    }
     return this._postsService.changePostStatus(org.id, id, body.status);
   }
 

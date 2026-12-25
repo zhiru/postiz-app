@@ -175,6 +175,8 @@ export class ReviewLinksService {
       throw new NotFoundException(
         'Escolha um rascunho ou item em fila deste perfil.',
       );
+    if (process.env.MALI_INSTAGRAM_DELIVERY === 'true' && draft.state === 'QUEUE')
+      throw new ConflictException('Volte a publicação para rascunho antes de solicitar uma nova aprovação.');
     if (b.version !== binding(draft))
       throw new ConflictException(
         'A publicação mudou. Atualize e confira a nova versão antes de compartilhar.',

@@ -1,0 +1,771 @@
+import { isUnconfirmedPostError } from '@gitroom/helpers/utils/post.error.message';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  HttpException,
+  Injectable,
+  NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { Prisma, Post } from '../generated/client';
+import { PilotDraft, reviewFields } from '../posts/pilot-reviews.repository';
+import { sameEdition } from '../posts/pilot-reviews.service';
+import {
+  ActorScope,
+  brand,
+  BrandScope,
+  channels,
+  StudioRepository,
+} from './studio.repository';
+import {
+  destination,
+  liveStoryAccess,
+  publisher,
+} from './studio-story.service';
+import {
+  describe,
+  fromRow,
+  key,
+  manifest,
+  sha,
+  submission,
+  Submission,
+  withStagedMedia,
+} from './studio-instagram.media';
+
+export const deliveriesEnabled = () =>
+  process.env.MALI_INSTAGRAM_DELIVERY === 'true' &&
+  process.env.MALI_PRODUCTION === 'true' &&
+  process.env.MALI_PILOT === 'false' &&
+  process.env.MALI_COMPATIBILITY_PORT === 'true' &&
+  process.env.STORAGE_PROVIDER === 'local';
+const pending = 'ig1:pending:';
+const sending = 'ig1:sending:';
+const uncertain = 'ig1:uncertain:';
+const review = () =>
+  new ConflictException(
+    'Confira a versão e a aprovação da publicação antes de agendar.',
+  );
+const changed = () =>
+  new ConflictException(
+    'A publicação mudou ou está em envio. Atualize o calendário.',
+  );
+const checkEditor = () =>
+  new BadRequestException(
+    'Abra a publicação no editor e confirme a conta, a mídia e a data.',
+  );
+const receipt = z.strictObject({
+  mediaId: z.string().regex(/^\d{5,28}$/),
+  timestamp: z.iso.datetime(),
+  handle: z.string(),
+  url: z
+    .string()
+    .regex(
+      /^https:\/\/www\.instagram\.com\/(?:p|reel|tv)\/[A-Za-z0-9_-]{3,64}\/$/,
+    ),
+});
+type Job = Awaited<ReturnType<typeof manifest>>;
+type Target = z.infer<typeof destination>;
+function proof(
+  s: ActorScope,
+  target: Target,
+  id: string,
+  when: Date,
+  request: string,
+  job: Job,
+) {
+  return sha(
+    JSON.stringify([
+      s.organizationId,
+      s.profileId,
+      s.userId,
+      target.id,
+      target.handle,
+      id,
+      when.toISOString(),
+      request,
+      job,
+    ]),
+  );
+}
+function scheduleDate(when: string) {
+  if (when === 'now') return new Date();
+  const scheduled = new Date(when);
+  if (
+    !Number.isFinite(scheduled.getTime()) ||
+    scheduled.getTime() <= Date.now()
+  )
+    throw new BadRequestException(
+      'Escolha um horário futuro ou confirme Publicar agora.',
+    );
+  return scheduled;
+}
+// Bind decisions independently of Post.updatedAt: taking a claim or yielding
+// a busy account updates that clock, but never grants a fresh approval.
+function reviewState(org: string) {
+  return {
+    ...reviewFields(org),
+    reviewLinks: {
+      where: { organizationId: org, revokedAt: null },
+      select: { id: true, allowApprove: true, studioVersion: true },
+      orderBy: { id: 'asc' as const },
+    },
+  };
+}
+type Review = Pick<PilotDraft, 'comments'> & {
+  reviewLinks: {
+    id: string;
+    allowApprove: boolean;
+    studioVersion: string | null;
+  }[];
+};
+function reviewStamp(row?: Review) {
+  return sha(
+    JSON.stringify([
+      row?.reviewLinks
+        .filter((l) => l.allowApprove)
+        .map((l) => [l.id, l.studioVersion]) || [],
+      row?.comments.map((c) => [
+        c.reviewSequence,
+        c.reviewVersion,
+        c.kind,
+        c.reviewLinkId,
+      ]) || [],
+    ]),
+  );
+}
+function creative(job: Job) {
+  return sha(JSON.stringify([job.caption, job.items.map((item) => item.hash)]));
+}
+function duplicateOf(
+  b: Submission,
+  job: Job,
+  row: Pick<Post, 'state' | 'publishClaim' | 'content' | 'image' | 'settings'>,
+) {
+  if (
+    row.publishClaim?.startsWith('ig1:') &&
+    row.publishClaim.endsWith(':' + creative(job))
+  )
+    return true;
+  try {
+    // A fresh upload can have another path, including after a successful
+    // delivery released the queue claim. Only the sender writes this stamp.
+    if (
+      row.state === 'PUBLISHED' &&
+      JSON.parse(row.settings || '{}')?.__maliReceipt === creative(job)
+    )
+      return true;
+    const other = fromRow(row);
+    return (
+      describe(other).caption === job.caption &&
+      other.images.length === b.images.length &&
+      other.images.every((img, i) => img.path === b.images[i].path)
+    );
+  } catch {
+    return false;
+  }
+}
+function matchApproval(
+  p: PilotDraft & { reviewLinks: { id: string; allowApprove: boolean }[] },
+  b: Submission,
+  date: Date,
+) {
+  const active = p.reviewLinks.filter((x) => x.allowApprove);
+  const decision = p.comments.find((c) => c.kind !== 'COMMENT');
+  if (!active.length && !decision) return;
+  const old = fromRow(p);
+  if (
+    !decision ||
+    decision.kind !== 'APPROVAL' ||
+    !sameEdition(p, decision) ||
+    (active.length && !active.some((x) => x.id === decision.reviewLinkId)) ||
+    p.publishDate.getTime() !== date.getTime() ||
+    JSON.stringify(describe(old)) !== JSON.stringify(describe(b)) ||
+    JSON.stringify(old.images.map(comparable)) !==
+      JSON.stringify(b.images.map(comparable))
+  )
+    throw review();
+}
+function comparable(m: Submission['images'][number]) {
+  return [
+    m.id,
+    m.path,
+    m.alt || '',
+    m.thumbnail || '',
+    m.thumbnailTimestamp || 0,
+  ];
+}
+function activeChannel(s: BrandScope, id: string) {
+  return {
+    ...channels(s),
+    id,
+    providerIdentifier: 'instagram',
+    disabled: false,
+    refreshNeeded: false,
+  };
+}
+const ready = {
+  deletedAt: null,
+  releaseId: null,
+  releaseURL: null,
+  publishedAt: null,
+  parentPostId: null,
+  intervalInDays: null,
+  automationId: null,
+  recurringSourceId: null,
+  submittedForOrderId: null,
+} satisfies Prisma.PostWhereInput;
+
+@Injectable()
+export class StudioInstagramService implements OnModuleInit, OnModuleDestroy {
+  readonly enabled = deliveriesEnabled;
+  private timer?: NodeJS.Timeout;
+  private polling = false;
+  private readonly activeChannels = new Set<string>();
+  constructor(private readonly store: StudioRepository) {}
+  onModuleInit() {
+    if (!deliveriesEnabled()) return;
+    this.timer = setInterval(
+      () =>
+        this.drain().catch(() => console.warn('Instagram queue unavailable')),
+      5000,
+    );
+    this.timer.unref();
+  }
+  onModuleDestroy() {
+    clearInterval(this.timer);
+  }
+
+  private async operator(
+    tx: Prisma.TransactionClient,
+    s: BrandScope,
+    userId: string,
+  ): Promise<ActorScope> {
+    const access = await tx.userOrganization.findFirst({
+      where: {
+        userId,
+        organizationId: s.organizationId,
+        disabled: false,
+        user: { deletedAt: null, activated: true },
+      },
+      select: { role: true },
+    });
+    const member = await tx.profileMember.findFirst({
+      where: {
+        profileId: s.profileId,
+        userId,
+        profile: { organizationId: s.organizationId, deletedAt: null },
+      },
+      select: { role: true },
+    });
+    if (!access || !member) throw new ForbiddenException();
+    const actor = {
+      ...brand(s),
+      userId,
+      role: member.role,
+      orgRole: access.role,
+    };
+    if (!liveStoryAccess(actor)) throw new ForbiddenException();
+    return actor;
+  }
+  async options(s: ActorScope, postId?: string) {
+    if (!deliveriesEnabled() || !liveStoryAccess(s))
+      throw new ForbiddenException();
+    const profile = await this.store.liveBrand(s);
+    const target = destination
+      .nullable()
+      .safeParse(await publisher(s, undefined, true));
+    if (!target.success || !target.data)
+      throw new ForbiddenException(
+        'Canal não habilitado para publicação nesta marca.',
+      );
+    const channel = target.data;
+    const row = await this.store.read.integration.findFirst({
+      where: activeChannel(s, channel.id),
+      select: { profile: true },
+    });
+    if (row?.profile?.toLowerCase() !== channel.handle)
+      throw new ForbiddenException();
+    let revision: string | undefined;
+    let reviewDate: string | undefined;
+    if (postId !== undefined) {
+      if (!key.safeParse(postId).success) throw checkEditor();
+      const old = await this.store.read.post.findFirst({
+        where: {
+          ...brand(s),
+          id: postId,
+          integrationId: channel.id,
+          ...ready,
+          state: { in: ['DRAFT', 'QUEUE', 'ERROR'] },
+        },
+        select: {
+          updatedAt: true,
+          publishClaim: true,
+          publishDate: true,
+          reviewLinks: {
+            where: { revokedAt: null, allowApprove: true },
+            select: { id: true },
+            take: 1,
+          },
+          comments: {
+            where: {
+              deletedAt: null,
+              reviewSequence: { not: null },
+              kind: { not: 'COMMENT' },
+            },
+            select: { id: true },
+            take: 1,
+          },
+        },
+      });
+      if (!old || (old.publishClaim && !old.publishClaim.startsWith(pending)))
+        throw changed();
+      revision = old.updatedAt.toISOString();
+      if (old.reviewLinks.length || old.comments.length)
+        reviewDate = old.publishDate.toISOString();
+    }
+    return {
+      profileId: s.profileId,
+      brand: profile.name,
+      channel,
+      revision,
+      reviewDate,
+    };
+  }
+
+  async schedule(
+    s: ActorScope,
+    raw: unknown,
+    validate: (b: Submission) => Promise<void>,
+  ) {
+    if (!deliveriesEnabled() || !liveStoryAccess(s))
+      throw new ForbiddenException();
+    const parsed = submission.safeParse(raw);
+    if (!parsed.success) throw checkEditor();
+    const b = parsed.data;
+    if (b.profile !== s.profileId) throw new ForbiddenException();
+    const { channel, revision } = await this.options(s, b.postId);
+    if (channel.id !== b.channel.id || channel.handle !== b.channel.handle)
+      throw new ForbiddenException();
+    if (revision !== b.revision) throw changed();
+    await validate(b);
+    const job = await manifest(this.store, s, b);
+    const date = scheduleDate(b.when);
+    const id =
+      b.postId ||
+      'ig-' + sha(JSON.stringify([brand(s), s.userId, b.request])).slice(0, 40);
+    const claim =
+      pending +
+      s.userId +
+      ':' +
+      b.request +
+      ':' +
+      proof(s, channel, id, date, b.request, job);
+    return this.store.atomic(async (tx) => {
+      await this.operator(tx, s, s.userId);
+      const target = await tx.integration.findFirst({
+        where: activeChannel(s, channel.id),
+        select: { profile: true },
+      });
+      if (target?.profile?.toLowerCase() !== channel.handle)
+        throw new ForbiddenException();
+      const where = { ...brand(s), integrationId: channel.id };
+      const data = {
+        ...where,
+        content: b.content,
+        settings: JSON.stringify({ ...b.settings, __type: 'instagram' }),
+        image: JSON.stringify(b.images),
+        state: 'QUEUE' as const,
+        publishDate: date,
+        publishClaim: claim + ':' + reviewStamp() + ':' + creative(job),
+        error: null,
+      };
+      // Duplicate browser submissions and a retry with a new key must not
+      // create a second delivery for the same slot.
+      const nearby = await tx.post.findMany({
+        where: {
+          ...where,
+          id: { not: id },
+          deletedAt: null,
+          state: { in: ['PUBLISHED', 'QUEUE', 'ERROR'] },
+          publishDate: {
+            gte: new Date(+date - 60000),
+            lte: new Date(+date + 60000),
+          },
+        },
+        select: {
+          state: true,
+          content: true,
+          image: true,
+          settings: true,
+          publishClaim: true,
+        },
+      });
+      if (nearby.some((other) => duplicateOf(b, job, other)))
+        throw new ConflictException(
+          'Já existe um envio igual nesse horário. Confira o calendário.',
+        );
+      if (b.postId) {
+        const p = await tx.post.findFirst({
+          where: {
+            ...where,
+            ...ready,
+            id,
+            updatedAt: new Date(b.revision!),
+            state: { in: ['DRAFT', 'QUEUE', 'ERROR'] },
+            childrenPost: { none: { deletedAt: null } },
+          },
+          select: {
+            ...reviewState(s.organizationId),
+            publishClaim: true,
+            state: true,
+            error: true,
+          },
+        });
+        if (
+          !p ||
+          isUnconfirmedPostError(p.error) ||
+          (p.publishClaim && !p.publishClaim.startsWith(pending)) ||
+          (p.state === 'QUEUE' && !p.publishClaim?.startsWith(pending))
+        )
+          throw changed();
+        if (p.publishClaim?.split(':')[3] === b.request) throw changed();
+        const stamp = reviewStamp(p);
+        if (p.publishClaim && p.publishClaim.split(':')[5] !== stamp)
+          throw review();
+        matchApproval(p, b, date);
+        data.publishClaim = claim + ':' + stamp + ':' + creative(job);
+        await tx.post.update({
+          where: {
+            id,
+            ...where,
+            updatedAt: p.updatedAt,
+            publishClaim: p.publishClaim,
+          },
+          data,
+        });
+      } else {
+        await tx.post.create({
+          data: { id, ...data, group: randomUUID(), creationMethod: 'WEB' },
+        });
+      }
+      if (b.tags) {
+        // The composer's tag payload uses names in both value and label.
+        const names = [...new Set(b.tags)];
+        const matches = await tx.tags.findMany({
+          where: {
+            name: { in: names },
+            orgId: s.organizationId,
+            profileId: s.profileId,
+            deletedAt: null,
+          },
+          select: { id: true, name: true },
+        });
+        if (new Set(matches.map((m) => m.name)).size !== names.length)
+          throw checkEditor();
+        const ids = matches.map((m) => m.id);
+        await tx.tagsPosts.deleteMany({ where: { postId: id } });
+        if (ids.length)
+          await tx.tagsPosts.createMany({
+            data: ids.map((tagId) => ({ postId: id, tagId })),
+          });
+      }
+      return { id, state: data.state, publishDate: date };
+    });
+  }
+
+  // Native calendar actions may move or cancel a confirmed delivery. An
+  // unconfirmed draft can only enter this queue from the explicit editor flow.
+  async calendar(
+    s: ActorScope,
+    by: { group: string } | { id: string },
+    action: 'draft' | 'delete' | 'schedule' | 'update',
+    when?: string,
+  ) {
+    if (!deliveriesEnabled()) return null;
+    if ((action === 'delete') !== 'group' in by) throw checkEditor();
+    const row = await this.store.read.post.findFirst({
+      where: {
+        ...by,
+        ...brand(s),
+        parentPostId: null,
+        deletedAt: null,
+        integration: channels(s),
+      },
+    });
+    if (!row) throw new NotFoundException();
+    if (!row.publishClaim?.startsWith('ig1:')) {
+      if (action === 'schedule' || row.state === 'QUEUE') throw checkEditor();
+      return null;
+    }
+    if (!liveStoryAccess(s) || !row.publishClaim.startsWith(pending))
+      throw changed();
+    if (action === 'draft' || action === 'delete') {
+      if (row.publishClaim.split(':')[2] !== s.userId) {
+        const { channel } = await this.options(s, row.id);
+        if (channel.id !== row.integrationId) throw new ForbiddenException();
+      }
+      return this.store.atomic(async (tx) => {
+        await this.operator(tx, s, s.userId);
+        const result = await tx.post.updateMany({
+          where: {
+            id: row.id,
+            ...brand(s),
+            ...ready,
+            state: 'QUEUE',
+            publishClaim: row.publishClaim,
+            updatedAt: row.updatedAt,
+          },
+          data: {
+            state: 'DRAFT',
+            publishClaim: null,
+            ...(action === 'delete' ? { deletedAt: new Date() } : {}),
+          },
+        });
+        if (result.count !== 1) throw changed();
+        return { id: row.id, state: 'DRAFT' };
+      });
+    }
+    if (
+      !when ||
+      !/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?Z?$/.test(when)
+    )
+      throw checkEditor();
+    const date = scheduleDate(when.endsWith('Z') ? when : when + 'Z');
+    const { channel } = await this.options(s, row.id);
+    // Reuse the same validation and consent path, including approval checks.
+    return this.schedule(
+      s,
+      {
+        ...fromRow(row),
+        profile: s.profileId,
+        request: randomUUID(),
+        postId: row.id,
+        revision: row.updatedAt.toISOString(),
+        channel,
+        confirmation: 'publish-instagram',
+        when: date.toISOString(),
+      },
+      async (b) => {
+        const [, , actor, request, hash] = row.publishClaim!.split(':');
+        const job = await manifest(this.store, s, b);
+        if (
+          hash !==
+          proof(
+            { ...s, userId: actor },
+            channel,
+            row.id,
+            row.publishDate,
+            request,
+            job,
+          )
+        )
+          throw changed();
+      },
+    );
+  }
+
+  async guardDraft(
+    s: ActorScope,
+    posts: { group?: string; value?: { id?: string }[] }[],
+  ) {
+    if (!deliveriesEnabled()) return;
+    if (!Array.isArray(posts)) throw checkEditor();
+    const groups = posts
+      .map((p) => p?.group)
+      .filter((v): v is string => typeof v === 'string');
+    const ids = posts
+      .flatMap((p) =>
+        Array.isArray(p?.value) ? p.value.map((v) => v?.id) : [],
+      )
+      .filter((v): v is string => typeof v === 'string');
+    if (!groups.length && !ids.length) return;
+    const locked = await this.store.read.post.findFirst({
+      where: {
+        ...brand(s),
+        OR: [{ group: { in: groups } }, { id: { in: ids } }],
+        publishClaim: { startsWith: 'ig1:' },
+      },
+      select: { id: true },
+    });
+    if (locked)
+      throw new ConflictException(
+        'Volte o agendamento para rascunho pelo calendário antes de editar como rascunho.',
+      );
+  }
+
+  private async deliver(row: Post) {
+    const { id, profileId, organizationId, publishClaim } = row;
+    if (!profileId || !publishClaim?.startsWith(pending)) return;
+    const s = { profileId, organizationId };
+    const [, , userId, request, digest, stamp, creativeFromClaim] =
+      publishClaim.split(':');
+    const claimed = sending + publishClaim.slice(pending.length);
+    const active = {
+      id,
+      ...s,
+      ...ready,
+      state: 'QUEUE' as const,
+      integrationId: row.integrationId,
+    };
+    const lock = await this.store.read.post.updateMany({
+      where: {
+        ...active,
+        updatedAt: row.updatedAt,
+        publishClaim,
+        publishDate: { lte: new Date() },
+      },
+      data: { publishClaim: claimed },
+    });
+    if (lock.count !== 1) return;
+    const owned = { ...active, publishClaim: claimed };
+    const intent = sha(id + ':' + request);
+    let sent = false;
+    try {
+      if (
+        !key.safeParse(userId).success ||
+        !z.uuid().safeParse(request).success ||
+        Date.now() - row.publishDate.getTime() > 15 * 60 * 1000
+      )
+        throw changed();
+      const actor = await this.store.atomic((tx) =>
+        this.operator(tx, s, userId),
+      );
+      const { channel } = await this.options(actor);
+      if (channel.id !== row.integrationId) throw new ForbiddenException();
+      const result = await withStagedMedia(async (dir) => {
+        const job = await manifest(this.store, s, fromRow(row), dir);
+        if (proof(actor, channel, id, row.publishDate, request, job) !== digest)
+          throw changed();
+        // Lock is still ours, no edits or membership changes during staging.
+        await this.store.atomic(async (tx) => {
+          await this.operator(tx, s, userId);
+          const current = await tx.post.findFirst({
+            where: {
+              ...owned,
+              content: row.content,
+              image: row.image,
+              settings: row.settings,
+              publishDate: row.publishDate,
+              integration: activeChannel(s, row.integrationId),
+            },
+            select: reviewState(s.organizationId),
+          });
+          if (
+            current?.integration.profile?.toLowerCase() !== channel.handle ||
+            reviewStamp(current) !== stamp
+          )
+            throw changed();
+        });
+        sent = true;
+        const response = await publisher(
+          actor,
+          {
+            ...channel,
+            channel: channel.id,
+            bytes: Buffer.from(JSON.stringify({ ...job, dir, intent })),
+          },
+          true,
+        );
+        const parsed = receipt.safeParse(response);
+        if (!parsed.success || parsed.data.handle !== channel.handle)
+          throw new ServiceUnavailableException();
+        return parsed.data;
+      });
+      await this.store.read.post.update({
+        where: owned,
+        data: {
+          state: 'PUBLISHED',
+          settings: JSON.stringify({
+            ...JSON.parse(row.settings || '{}'),
+            __maliReceipt: creativeFromClaim,
+          }),
+          releaseId: result.mediaId,
+          externalId: result.mediaId,
+          releaseURL: result.url,
+          publishedAt: new Date(result.timestamp),
+          error: null,
+          publishClaim: null,
+        },
+      });
+    } catch (e) {
+      const status = e instanceof HttpException ? e.getStatus() : 0;
+      if (sent && status === 429) {
+        // The publisher rejected this attempt before touching the provider.
+        await this.store.read.post.updateMany({
+          where: owned,
+          data: { publishClaim },
+        });
+        return;
+      }
+      const unknown = sent && ![403, 400].includes(status);
+      const error = unknown
+        ? 'Envio sem confirmação. Confira o Instagram antes de qualquer novo envio.'
+        : status === 403
+          ? 'Conta ou permissão de publicação indisponível.'
+          : status === 409
+            ? 'O horário, a aprovação ou os arquivos mudaram. Revise o agendamento.'
+            : 'Não foi possível preparar a publicação. Confira os arquivos e a conexão do Instagram.';
+      await this.store.read.post.updateMany({
+        where: owned,
+        data: {
+          state: 'ERROR',
+          error,
+          publishClaim: unknown
+            ? uncertain + intent + ':' + creativeFromClaim
+            : null,
+        },
+      });
+    }
+  }
+
+  async drain() {
+    if (this.polling || !deliveriesEnabled()) return;
+    this.polling = true;
+    const deliveries: Promise<void>[] = [];
+    try {
+      // Never blindly retry a worker interrupted in the outbound call.
+      await this.store.read.post.updateMany({
+        where: {
+          ...ready,
+          state: 'QUEUE',
+          publishClaim: { startsWith: sending },
+          updatedAt: { lt: new Date(Date.now() - 12 * 60 * 1000) },
+        },
+        data: {
+          state: 'ERROR',
+          error:
+            'Envio interrompido. Confira o Instagram antes de qualquer novo envio.',
+        },
+      });
+      const rows = await this.store.read.post.findMany({
+        where: {
+          ...ready,
+          state: 'QUEUE',
+          publishClaim: { startsWith: pending },
+          publishDate: { lte: new Date() },
+          profileId: { not: null },
+          integrationId: { notIn: [...this.activeChannels] },
+        },
+        orderBy: { publishDate: 'asc' },
+        take: 15,
+      });
+      for (const row of rows) {
+        const channel = row.integrationId;
+        if (this.activeChannels.has(channel)) continue;
+        this.activeChannels.add(channel);
+        deliveries.push(
+          this.deliver(row).finally(() => this.activeChannels.delete(channel)),
+        );
+      }
+    } finally {
+      this.polling = false;
+    }
+    await Promise.all(deliveries);
+  }
+}

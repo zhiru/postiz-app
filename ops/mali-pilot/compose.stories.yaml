@@ -3,11 +3,18 @@
 services:
   backend:
     environment:
+      MALI_INSTAGRAM_DELIVERY: ${MALI_INSTAGRAM_DELIVERY:-false}
       MALI_PRODUCTION: "true"
       MALI_PILOT: "false"
       NEXT_PUBLIC_MALI_PRODUCTION: "true"
       NEXT_PUBLIC_APP_VERSION: 3.6.204-mali
     volumes:
+      - type: bind
+        source: ${STORY_PRIVATE:?required}/send
+        target: /run/instagram-send
+        read_only: false
+        bind:
+          create_host_path: false
       - type: bind
         source: ${STORY_PRIVATE:?required}/requests
         target: /run/stories
@@ -22,6 +29,7 @@ services:
       NEXT_PUBLIC_APP_VERSION: 3.6.204-mali
   gateway:
     environment:
+      MALI_INSTAGRAM_DELIVERY: ${MALI_INSTAGRAM_DELIVERY:-false}
       MALI_PRODUCTION: "true"
     volumes:
       - type: bind
@@ -34,7 +42,7 @@ services:
     container_name: ${COMPOSE_PROJECT_NAME}-publisher
     labels:
       mali.session: ${COMPOSE_PROJECT_NAME}
-      mali.task: instagram-stories
+      mali.task: instagram-delivery
     image: ghcr.io/gkhankinay/postqueen-app@sha256:9fce4a71f6df569db1982436baeb256ddfab073e831f4886e77ce71559762bba
     entrypoint: ["node", "/app/story-publisher.cjs"]
     command: []
@@ -56,6 +64,7 @@ services:
       options: {max-size: 2m, max-file: "2"}
     networks: [publishout]
     environment:
+      MALI_INSTAGRAM_DELIVERY: ${MALI_INSTAGRAM_DELIVERY:-false}
       MALI_PRODUCTION: "true"
       STORY_ORIGIN: ${PILOT_ORIGIN:?required}
     healthcheck:
@@ -69,6 +78,18 @@ services:
       timeout: 4s
       retries: 3
     volumes:
+      - type: bind
+        source: ${STORY_PRIVATE:?required}/send
+        target: /run/instagram-send
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${STORY_CODE:?required}/instagram-feed.cjs
+        target: /app/instagram-feed.cjs
+        read_only: true
+        bind:
+          create_host_path: false
       - type: bind
         source: ${STORY_CODE:?required}/story-publisher.cjs
         target: /app/story-publisher.cjs

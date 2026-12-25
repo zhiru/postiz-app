@@ -134,9 +134,9 @@ worker, automation tests and NeuralTalk simulation have no delivery rights.
 Provision a dedicated publisher envelope, a distinct reader envelope, two
 empty socket directories and a durable, private journal. All use the
 service UID, directories 0700, secrets 0400. `STORY_PRIVATE` contains the
-requests and assets directories, delivery.key and delivery.safe.
+requests, assets and send directories, delivery.key and delivery.safe.
 `STORY_JOURNAL` must persist across releases. Never put it into an image.
-`STORY_CODE` contains story-publisher.cjs and reader.cjs. Regenerate the
+`STORY_CODE` contains story-publisher.cjs, instagram-feed.cjs and reader.cjs. Regenerate the
 reader's mounts to point at its separate reader.key and reader.safe.
 Install `provision-stories.cjs` adjacent to the trusted connection-reader.cjs.
 Supply a reviewed policy via a private pipe. The live array binds org,
@@ -148,10 +148,10 @@ Keep the review user disabled and separate until an explicit review.
 
 In the selected brand, open Instagram Stories, choose a vertical photo,
 check the username, then review and confirm publication. No schedule or
-review decision can trigger a send. The API reads only brand-owned local
+review decision can trigger a Story. The API reads only brand-owned local
 images. The gateway can read only an ephemeral random JPEG during
 processing. The publisher is the only service with outbound delivery.
-It accepts no captions, arbitrary URL, queue work or caller-provided token.
+The Story endpoint accepts a single photo without captions, URLs or tokens.
 The publisher locks the image per Instagram identity on disk before the
 single publish operation. A matching receipt can be reconciled without
 another publish. An ambiguous response must be checked against active
@@ -164,3 +164,43 @@ An Instagram publication already confirmed is independent of a rollback.
 Run the socket specs, API access tests and production build before enabling
 the new button. Confirm the public page requires sign-in and inactive
 temporary media return 404.
+
+## Instagram feed and scheduled delivery
+
+The existing composer uses the authenticated `/studio/instagram` endpoint.
+Only a currently authorized manager or owner with workspace admin access
+and an explicit channel/operator match in the delivery vault can submit.
+An account marked `feedOnly: true` is not available for Stories. Do not
+enroll test, duplicate, disabled or review accounts. Do not copy credentials
+to the application database. Keep the original provider queues disabled.
+
+Set `MALI_INSTAGRAM_DELIVERY=true` for the matching gateway, API and
+publisher only after checking the live accounts, storage, receipt journal
+and pending jobs. Bind the same private `send` directory writable for the
+API and read-only for the publisher. Never serve it as public storage.
+Use one Instagram channel at a time. A picture, up to twenty ordered carousel
+items or a single MP4 Reel can go out immediately or at a future UTC time.
+The sender checks the selected account and quota. The public proxy can
+only stream a short-lived, opaque JPEG or MP4 URL during the transaction.
+The regular Story workflow remains independent.
+
+A specific confirmation creates a QUEUE row using a server-owned
+`ig1:pending:` publish claim. It binds the user, brand, destination,
+content, files, slot and request. No database migration, automatic promotion
+of drafts, wholesale replay or change to the upstream workflows is needed.
+A five-second poll claims only these rows and rechecks the actor, channel,
+media and approval state. Scheduled posts can be moved or returned to drafts
+before the claim is taken. An active client approval requires the reviewed
+version. A changed version needs a new approval. No link approves a send
+by itself. Other channels remain on their existing paths.
+
+Check the calendar, receipt and account after an error. A missing response
+after submission is a manual reconciliation case. Retain all journal files.
+Use the intent stored immediately after `ig1:uncertain:` with the account subject
+to locate the private journal record by SHA-256 of subject, colon and intent.
+Never clear an uncertain claim or retry a timed-out publication blindly.
+An interrupted sender is flagged after twelve minutes. A publication
+over fifteen minutes late is flagged for a new decision. For maintenance
+stop taking new submissions, wait for in-flight claims to settle and retain
+both the database and the private journal. Disable the delivery switch
+on all three services before restoring a previous release.

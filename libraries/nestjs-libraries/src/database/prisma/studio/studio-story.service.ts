@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  HttpException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
@@ -22,7 +23,7 @@ const selection = z.strictObject({
   handle,
   confirmation: z.literal('publish-instagram-story-now'),
 });
-const destination = z.strictObject({ id: key, handle });
+export const destination = z.strictObject({ id: key, handle });
 const receipt = z.strictObject({
   mediaId: z.string().regex(/^[0-9]{5,28}$/),
   timestamp: z.iso.datetime(),
@@ -65,11 +66,12 @@ export function liveStoryAccess(actor: ActorScope) {
   );
 }
 
-async function publisher(
+export async function publisher(
   actor: ActorScope,
   photo?: { channel: string; handle: string; bytes: Buffer },
+  feed = false,
 ) {
-  // No user-controlled URL, text, publish time or token crosses this socket.
+  // No user-controlled URL, publish time or token crosses this socket.
   if (!liveStoryAccess(actor)) throw new ForbiddenException();
   return new Promise<unknown>((resolve, reject) => {
     const route = [actor.organizationId, actor.profileId, actor.userId];
@@ -78,14 +80,14 @@ async function publisher(
         agent: false,
         socketPath: '/run/stories/publisher.sock',
         path:
-          '/v1/' +
+          (feed ? '/v2/' : '/v1/') +
           route.join('/') +
           (photo ? '/' + photo.channel + '/' + photo.handle : ''),
         method: photo ? 'POST' : 'GET',
-        signal: AbortSignal.timeout(photo ? 75000 : 3000),
+        signal: AbortSignal.timeout(photo ? (feed ? 350000 : 75000) : 3000),
         headers: photo
           ? {
-              'content-type': 'application/octet-stream',
+              'content-type': feed ? 'application/json' : 'application/octet-stream',
               'content-length': photo.bytes.length,
             }
           : {},
@@ -102,6 +104,14 @@ async function publisher(
           }
         });
         res.on('end', () => {
+          if (feed && res.statusCode !== 200) {
+            if (res.statusCode === 403) return reject(new ForbiddenException());
+            if (res.statusCode === 429)
+              return reject(new HttpException('Conta ocupada.', 429));
+            if (res.statusCode === 422 || res.statusCode === 424)
+              return reject(new BadRequestException('Confira a conexão e as mídias do Instagram.'));
+            return reject(unavailable());
+          }
           if (res.statusCode === 403)
             return reject(
               new ForbiddenException(

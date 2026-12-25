@@ -1853,5 +1853,13 @@
   "ml_preview": "Prévia do Story de",
   "ml_photo_error": "Não foi possível abrir essa foto.",
   "ml_review_only": "A aprovação não publica automaticamente.",
-  "ml_draft_only": "Salve como rascunho. Para publicar uma foto em uma conta habilitada, use Instagram Stories."
+  "ml_ig_one": "Selecione um Instagram ativo e um post, carrossel ou Reel. Para Story, use a tela de Stories.",
+  "ml_ig_check": "Confira a conta, a marca ativa e a última versão salva.",
+  "ml_ig_carousel": "Carrossel · {count} itens",
+  "ml_ig_post": "Post",
+  "ml_ig_reel": "Reel",
+  "ml_ig_publish": "Publicar agora em {account}?",
+  "ml_ig_schedule": "Agendar em {account} para {date}?",
+  "ml_ig_review": "Use a data e o horário aprovados ou peça uma nova revisão.",
+  "ml_ig_unknown": "Não houve confirmação do pedido. Confira o calendário antes de tentar de novo."
 }

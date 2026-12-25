@@ -2054,3 +2054,12 @@ The production-only Stories page adds one route, the scoped /studio/stories
 endpoint and 24 localized labels. The API checks the active brand and the
 configured operator. The live action requires its own confirmation. Drafts,
 review decisions and the offline workers never trigger a Story.
+
+## Confirmed Instagram publications in Mali Posts
+
+The existing composer now reads its destination and submits explicit live
+intent through /studio/instagram. One scoped API, nine localized format,
+account, timing and error labels replace the draft-only warning. Existing
+routes, billing gates, animations and the separate Stories page are unchanged.
+The posting account and timing must match the confirmation. A review decision
+alone never enables delivery.

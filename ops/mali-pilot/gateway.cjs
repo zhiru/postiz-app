@@ -276,10 +276,10 @@ async function media(req, res, file) {
 const gates = {
   // A cached workspace tab may not yet send a brand. Never turn that into
   // a read or a draft for the default brand. Profile discovery stays global.
-  needsBrand: /^\/api\/(?:studio\/stories|analytics|integrations|posts|sets|signatures|media|autopost|webhooks|notifications)(?:\/|$)/,
+  needsBrand: /^\/api\/(?:studio\/(?:stories|instagram)|analytics|integrations|posts|sets|signatures|media|autopost|webhooks|notifications)(?:\/|$)/,
   read: /^\/api\/(?:studio|profiles|flows|automations|analytics|integrations|pilot-reviews|posts|sets|signatures|media|settings|notifications|announcements|autopost|webhooks|clipping|billing|approved-apps|oauth-app|third-party|user)(?:\/|$)/,
   write:
-    /^\/api\/(?:studio\/(?:stories|reviews|brand|control|social|credentials|rules|repost(?:\/[\w-]+)?)|profiles(?:\/[a-z0-9-]+(?:\/members(?:\/[a-z0-9-]+)?)?)?|posts(?:\/(?:valid|credits|separate-posts|tags(?:\/[\w-]+)?|comments(?:\/[\w-]+(?:\/resolve)?)?|[\w-]+(?:\/(?:comments|repeat|date|status))?))?|pilot-reviews\/[\w-]+\/review-comments|signatures(?:\/[\w-]+)?|sets(?:\/[\w-]+)?|media\/(?:upload-server|upload-simple|information|[\w-]+)|flows(?:\/[\w-]+(?:\/(?:canvas|quick-update|status))?)?|automations(?:\/[\w-]+(?:\/activate)?)?|integrations\/(?:neuraltalk\/(?:simulation|channels\/[\w-]+\/publications)|[\w-]+\/(?:time|nickname|custom-name|customer-name|group))|user\/(?:personal|timezone|email-notifications|review-ask|product-news)|notifications(?:\/[\w-]+)?)\/?$/i,
+    /^\/api\/(?:studio\/(?:stories|instagram|reviews|brand|control|social|credentials|rules|repost(?:\/[\w-]+)?)|profiles(?:\/[a-z0-9-]+(?:\/members(?:\/[a-z0-9-]+)?)?)?|posts(?:\/(?:valid|credits|separate-posts|tags(?:\/[\w-]+)?|comments(?:\/[\w-]+(?:\/resolve)?)?|[\w-]+(?:\/(?:comments|repeat|date|status))?))?|pilot-reviews\/[\w-]+\/review-comments|signatures(?:\/[\w-]+)?|sets(?:\/[\w-]+)?|media\/(?:upload-server|upload-simple|information|[\w-]+)|flows(?:\/[\w-]+(?:\/(?:canvas|quick-update|status))?)?|automations(?:\/[\w-]+(?:\/activate)?)?|integrations\/(?:neuraltalk\/(?:simulation|channels\/[\w-]+\/publications)|[\w-]+\/(?:time|nickname|custom-name|customer-name|group))|user\/(?:personal|timezone|email-notifications|review-ask|product-news)|notifications(?:\/[\w-]+)?)\/?$/i,
   blocked:
     /^\/api\/(?:integrations\/(?:social|provider|telegram|moltbook|neuraltalk\/(?:connect|default-connection|accounts|inboxes))|user\/(?:impersonate|password|api-key|delete-account|identities\/)|flows\/webhook-config|analytics\/refresh|posts\/(?:generator|group\/[^/]+\/debug-export)|media\/generate-|billing\/(?:portal|checkout))/,
 };
@@ -644,22 +644,35 @@ async function guest(req, res, match, read) {
   );
 }
 
-// Only the short-lived JPEG copy is accessible without a session.
+// Only a short-lived media copy is accessible without a session.
 // This socket cannot publish, look up accounts or fetch library files.
 function storyPhoto(req, res, path) {
   return new Promise((resolve, reject) => {
     const request = http.request({
       socketPath: "/run/story-assets/media.sock",
-      method: req.method, path, agent: false, signal: AbortSignal.timeout(12000),
+      method: req.method, path, agent: false, signal: AbortSignal.timeout(120000),
+      headers: req.headers.range && /^bytes=\d{0,12}-\d{0,12}$/.test(req.headers.range)
+        ? {Range: req.headers.range} : {},
     }, (reply) => {
       const size = Number(reply.headers["content-length"]);
-      if (reply.statusCode !== 200 || reply.headers["content-type"] !== "image/jpeg" ||
-          !Number.isSafeInteger(size) || size < 1 || size > 8 * 1024 * 1024) {
+      const video = path.endsWith(".mp4");
+      const mime = video ? "video/mp4" : "image/jpeg";
+      const partial = video && reply.statusCode === 206;
+      const range = reply.headers["content-range"] || "";
+      if (reply.statusCode === 416) {
+        reply.resume();
+        return resolve(send(res, 416));
+      }
+      if ((!partial && reply.statusCode !== 200) || reply.headers["content-type"] !== mime ||
+          (partial && !/^bytes \d+-\d+\/\d+$/.test(range)) ||
+          !Number.isSafeInteger(size) || size < 1 || size > (video ? 100 : 8) * 1024 * 1024) {
         reply.resume();
         return resolve(send(res, 404));
       }
-      res.writeHead(200, {
-        "Content-Type": "image/jpeg", "Content-Length": size,
+      res.writeHead(reply.statusCode, {
+        "Content-Type": mime, "Content-Length": size,
+        ...(video ? {"Accept-Ranges": "bytes"} : {}),
+        ...(partial ? {"Content-Range": range} : {}),
         "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
       });
       pipeline(reply, res).then(resolve, reject);
@@ -714,7 +727,7 @@ async function serve(req, res) {
   )
     return send(res, 403);
   if (path.startsWith("/story-media/")) {
-    if (!production || !read || req.url !== path || !/^\/story-media\/[0-9a-f]{64}\.jpg$/.test(path))
+    if (!production || !read || req.url !== path || !/^\/story-media\/[0-9a-f]{64}\.(?:jpg|mp4)$/.test(path))
       return send(res, 404);
     return storyPhoto(req, res, path);
   }
@@ -831,6 +844,10 @@ async function serve(req, res) {
   )
     return media(req, res, "/media" + path.slice(8));
   if (api) {
+    if (path.startsWith("/api/studio/instagram") &&
+        (!production || process.env.MALI_INSTAGRAM_DELIVERY !== "true" ||
+          path !== "/api/studio/instagram" || (!read && (req.method !== "POST" || url.search))))
+      return refuse(res);
     if (path.startsWith("/api/studio/stories") &&
         (!production || path !== "/api/studio/stories" ||
           (!read && (req.method !== "POST" || url.search)))) return refuse(res);

@@ -2439,8 +2439,16 @@ minutes
 ml_brand_changed
 ml_check_before
 ml_destination
-ml_draft_only
 ml_history
+ml_ig_carousel
+ml_ig_check
+ml_ig_one
+ml_ig_post
+ml_ig_publish
+ml_ig_reel
+ml_ig_review
+ml_ig_schedule
+ml_ig_unknown
 ml_image
 ml_only_story
 ml_open_story

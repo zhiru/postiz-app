@@ -1,5 +1,5 @@
 'use strict';
-// This service handles one operation only. It never polls Postiz, accepts a
+// This service never polls Postiz, accepts a
 // remote media URL or receives a database password. The ingress and the API
 // are attached to different sockets, both outside their respective roots.
 const http = require('node:http');
@@ -8,6 +8,7 @@ const { createHash, randomBytes } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const assert = require('node:assert/strict');
 const sharp = require('sharp');
+const { publishFeed, serveAsset } = require('./instagram-feed.cjs');
 const id = /^[a-zA-Z0-9_-]{1,90}$/;
 const username = /^[a-z0-9._]{1,30}$/;
 const number = /^[0-9]{5,28}$/;
@@ -68,6 +69,7 @@ function makePublisher({
   journal,
   call = fetch,
   wait = delay,
+  staging,
 }) {
   assert(new URL(origin).origin === origin && origin.startsWith('https://'));
   assert(
@@ -94,7 +96,12 @@ function makePublisher({
       assert(typeof user === 'string' && id.test(user));
       const path = '/v1/' + [a.org, a.profile, user].join('/');
       assert(!directory.has(path));
-      directory.set(path, a);
+      if (!a.feedOnly) directory.set(path, a);
+      if (staging) {
+        const feed = '/v2/' + [a.org, a.profile, user].join('/');
+        assert(!directory.has(feed));
+        directory.set(feed, a);
+      }
     }
   }
   function who(path) {
@@ -105,10 +112,13 @@ function makePublisher({
     const at = path.lastIndexOf('/', path.lastIndexOf('/') - 1);
     const a = directory.get(path.slice(0, at));
     if (!a || path.slice(at) !== '/' + a.channel + '/' + a.username) stop(403);
-    if (running.has(a.subject)) stop(409);
+    const feed = path.startsWith('/v2/');
+    // Bound simultaneous image conversion in the isolated publisher.
+    if (running.has(a.subject) || (feed && running.size >= 2))
+      stop(feed ? 429 : 409);
     running.add(a.subject);
     const asset = '/story-media/' + randomBytes(32).toString('hex') + '.jpg';
-    const deadline = Date.now() + 62000;
+    const deadline = Date.now() + (feed ? 330000 : 62000);
     let submitted = false;
     let key;
     const meta = async (suffix, body) => {
@@ -129,7 +139,7 @@ function makePublisher({
         const code = Number(data?.error?.code);
         const sub = Number(data?.error?.error_subcode);
         console.warn(
-          'IG Story',
+          feed ? 'IG delivery' : 'IG Story',
           submitted ? 'confirmation' : 'preparation',
           Number(response.status),
           code || 0,
@@ -139,7 +149,32 @@ function makePublisher({
       }
       return data;
     };
+    const identity = async () => {
+      const owner = await meta(a.subject + '?fields=id,username');
+      if (
+        owner.id !== a.subject ||
+        owner.username?.toLowerCase() !== a.username
+      )
+        stop(403);
+      const quota = (
+        await meta(
+          a.subject + '/content_publishing_limit?fields=quota_usage,config',
+        )
+      ).data?.[0];
+      if (
+        !Number.isInteger(quota?.quota_usage) ||
+        !Number.isInteger(quota?.config?.quota_total) ||
+        quota.quota_usage >= quota.config.quota_total
+      )
+        stop(424);
+    };
     try {
+      if (feed) {
+        return await publishFeed({
+          job: bytes, account: a, path, files, origin, journal, staging,
+          meta, owner: identity, wait, exclusive, deadline, numeric,
+        });
+      }
       const jpeg = await prepare(bytes);
       const digest = sha(jpeg);
       const hash = sha(a.subject + ':' + digest);
@@ -166,23 +201,7 @@ function makePublisher({
         stop(409);
       }
       key = root + '-' + day;
-      const owner = await meta(a.subject + '?fields=id,username');
-      if (
-        owner.id !== a.subject ||
-        owner.username?.toLowerCase() !== a.username
-      )
-        stop(403);
-      const quota = (
-        await meta(
-          a.subject + '/content_publishing_limit?fields=quota_usage,config',
-        )
-      ).data?.[0];
-      if (
-        !Number.isInteger(quota?.quota_usage) ||
-        !Number.isInteger(quota?.config?.quota_total) ||
-        quota.quota_usage >= quota.config.quota_total
-      )
-        stop(424);
+      await identity();
       files.set(asset, { jpeg, until: deadline });
       const container = await meta(a.subject + '/media', {
         media_type: 'STORIES',
@@ -234,7 +253,7 @@ function makePublisher({
       }
       stop(503);
     } catch (e) {
-      if (submitted) stop(503);
+      if (submitted || (feed && e.status === 503)) stop(503);
       if (e.code === 'EEXIST') stop(409);
       stop([403, 409, 422, 424].includes(e.status) ? e.status : 424);
     } finally {
@@ -254,19 +273,20 @@ function makePublisher({
         let value;
         if (req.method === 'GET') value = who(req.url);
         else if (req.method === 'POST') {
+          const feed = staging && req.url.startsWith('/v2/');
           const len = Number(req.headers['content-length']);
           if (
             !Number.isSafeInteger(len) ||
             len < 32 ||
-            len > max ||
-            req.headers['content-type'] !== 'application/octet-stream'
+            len > (feed ? 131072 : max) ||
+            req.headers['content-type'] !== (feed ? 'application/json' : 'application/octet-stream')
           )
             stop(422);
           const chunks = [];
           for await (const chunk of req) chunks.push(chunk);
           const bytes = Buffer.concat(chunks);
           if (bytes.length !== len) stop(422);
-          value = await deliver(req.url, bytes);
+          value = await deliver(req.url, feed ? JSON.parse(bytes.toString('utf8')) : bytes);
         } else stop(405);
         res
           .writeHead(200, { 'Content-Type': 'application/json' })
@@ -274,7 +294,7 @@ function makePublisher({
       } catch (e) {
         res
           .writeHead(
-            [403, 405, 409, 422, 424].includes(e.status) ? e.status : 503,
+            [403, 405, 409, 422, 424, 429].includes(e.status) ? e.status : 503,
           )
           .end();
       }
@@ -290,12 +310,7 @@ function makePublisher({
         file.until <= Date.now()
       )
         return res.writeHead(404).end();
-      res.writeHead(200, {
-        'Content-Type': 'image/jpeg',
-        'Content-Length': file.jpeg.length,
-        'Cache-Control': 'no-store',
-      });
-      res.end(req.method === 'HEAD' ? undefined : file.jpeg);
+      serveAsset(req, res, file);
     },
   );
   return { server, media, who, deliver };
@@ -312,6 +327,7 @@ if (require.main === module) {
       accounts,
       origin: process.env.STORY_ORIGIN,
       journal: '/journal',
+      staging: process.env.MALI_INSTAGRAM_DELIVERY === 'true' ? '/run/instagram-send' : undefined,
     });
     for (const [srv, socket] of [
       [server, '/run/stories/publisher.sock'],

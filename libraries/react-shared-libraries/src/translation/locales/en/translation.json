@@ -2141,5 +2141,13 @@
   "ml_preview": "Story preview",
   "ml_photo_error": "Unable to open this image.",
   "ml_review_only": "Approvals do not publish automatically.",
-  "ml_draft_only": "Save as a draft. Use Instagram Stories to publish a single photo to an enabled account."
+  "ml_ig_one": "Select one active Instagram account and one post, carousel or Reel. For a Story, use Instagram Stories.",
+  "ml_ig_check": "Check the account, the active brand and the latest saved version.",
+  "ml_ig_carousel": "Carousel · {count} items",
+  "ml_ig_post": "Post",
+  "ml_ig_reel": "Reel",
+  "ml_ig_publish": "Publish now on {account}?",
+  "ml_ig_schedule": "Schedule on {account} for {date}?",
+  "ml_ig_review": "Use the approved date and time or request a new review.",
+  "ml_ig_unknown": "The request was not confirmed. Check the calendar before trying again."
 }

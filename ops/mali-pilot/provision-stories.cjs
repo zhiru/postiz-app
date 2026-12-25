@@ -37,6 +37,7 @@ function splitAccounts(accounts, policy) {
       subject,
       token,
       operators: row.operators,
+      ...(row.feedOnly === true ? { feedOnly: true } : {}),
     };
   });
   const review = accounts.filter((a) =>
