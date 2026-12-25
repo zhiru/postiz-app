@@ -138,7 +138,9 @@ function Tools({ area }: { area: string }) {
           <div className={s.row}>
             <ShieldCheck />
             <p>
-              {t(
+              {process.env.NEXT_PUBLIC_MALI_PRODUCTION === 'true'
+                ? t('ml_review_only', 'Approvals do not publish automatically.')
+                : t(
                 'ms_test_mode_no_public_posts_or_external_messages',
                 'Test mode. No public posts or external messages.',
               )}

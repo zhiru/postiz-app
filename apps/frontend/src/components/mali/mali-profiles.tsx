@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { MenuItem } from '../new-layout/menu-item';
 import { Skeleton } from '@gitroom/react/ui/skeleton';
 import nav from './brand-switcher.module.css';
-import { PanelsTopLeft, UsersRound, Workflow, MessagesSquare, Layers3, RefreshCw, SquareCheckBig, ShieldCheck, ChevronsUpDown } from 'lucide-react';
+import { PanelsTopLeft, UsersRound, Workflow, MessagesSquare, Layers3, RefreshCw, SquareCheckBig, ShieldCheck, ChevronsUpDown, Camera } from 'lucide-react';
 import { Pick } from './studio/pick';
 import { FormEvent, ReactNode, useEffect, useRef, useState } from 'react';
 import useSWR from 'swr';
@@ -55,6 +55,7 @@ function brandDestination({ pathname, search }: Location) {
     return next.size ? '/launches?' + next.toString() : '/launches';
   }
   if (section === 'marca') return pathname;
+  if (section === 'stories') return '/stories';
   return ['automacoes', 'neuraltalk', 'analytics', 'channels', 'media', 'connections'].includes(section)
     ? '/' + section
     : '/perfis';
@@ -168,7 +169,7 @@ export function MaliBrandSwitcher({
           </div>
         </>
       )}
-      {process.env.NEXT_PUBLIC_MALI_STUDIO === 'true' && (
+      {process.env.NEXT_PUBLIC_MALI_STUDIO === 'true' && process.env.NEXT_PUBLIC_MALI_PRODUCTION !== 'true' && (
         <div data-sbh="1" className={nav.notice}>
           <ShieldCheck size={14} aria-hidden="true" className="shrink-0" />
           {t('mp_sandbox', 'Test only. Nothing will be published.')}
@@ -205,6 +206,9 @@ export function MaliNavigation({ collapsed }: { collapsed: boolean }) {
           icon={<PanelsTopLeft {...icon} />}
           collapsed={collapsed}
         />
+      )}
+      {studio && current && process.env.NEXT_PUBLIC_MALI_PRODUCTION === 'true' && (
+        <MenuItem path="/stories" label="Instagram Stories" icon={<Camera {...icon} />} collapsed={collapsed} prefetch={false} />
       )}
       {studio && current && approvalLink}
       <MenuItem path="/perfis" label={t('mali_profiles', 'Profiles')} icon={<UsersRound {...icon} />} collapsed={collapsed} />

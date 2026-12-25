@@ -1314,6 +1314,36 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
               ),
             };
 
+      if (
+        process.env.NEXT_PUBLIC_MALI_PRODUCTION === 'true' &&
+        !dummy && !addEditSets && requests.some((r) => r.type !== 'draft')
+      ) {
+        setLoading(false);
+        // Only an explicit second confirmation on the Story page can send.
+        // Never drop a channel or implicitly publish an edited draft.
+        const post = posts[0];
+        const slide = post?.value?.[0];
+        const image = slide?.image?.[0];
+        if (type === 'now' && posts.length === 1 && requests.length === 1 &&
+            savedType === 'now' && !existingData?.posts?.[0]?.id && !hasSiblings && !republish && !repeater &&
+            post.settings.post_type === 'story' && !post.automationId &&
+            post.value.length === 1 && slide.image.length === 1 && image?.id &&
+            /\.(png|jpe?g)$/i.test(image.path) && !slide.content?.replace(/<[^>]*>/g, '').trim()) {
+          const query = new URLSearchParams({ media: image.id, channel: post.integration.id });
+          // Retain the original editor if the selected channel cannot publish.
+          const options = await fetch('/studio/stories?' + query.toString()).then(
+            (r) => r.ok ? r.json() : null
+          ).catch((): null => null);
+          if (options?.channel?.id === post.integration.id &&
+              options.images?.some((item: { id: string }) => item.id === image.id)) {
+            location.assign('/stories?' + query.toString());
+            return;
+          }
+        }
+        toaster.show(t('ml_draft_only', 'Save as a draft. Use Instagram Stories to publish a single photo to an enabled account.'), 'warning');
+        return;
+      }
+
       // Last before the save: what a network that bills each post takes
       // from the credits balance, and why. Sets never publish.
       if (

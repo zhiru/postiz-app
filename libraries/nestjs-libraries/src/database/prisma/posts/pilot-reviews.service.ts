@@ -97,7 +97,7 @@ function preview(p: PilotDraft, profileId: string) {
     title: p.title,
     caption: p.content,
     date: p.publishDate,
-    canSimulate: p.publishDate.getTime() > Date.now() + 30000,
+    canSimulate: process.env.MALI_PRODUCTION !== 'true' && p.publishDate.getTime() > Date.now() + 30000,
     channel: p.integration.profile,
     media: media(p, profileId),
     version: current,
@@ -233,6 +233,7 @@ export class PilotReviewsService {
   ) {
     if (
       !['OWNER', 'MANAGER', 'EDITOR'].includes(role) ||
+      (body.simulate && process.env.MALI_PRODUCTION === 'true') ||
       ((body.simulate || body.kind === 'REVISE') && !canConfirm(role))
     )
       throw new ForbiddenException();

@@ -235,7 +235,9 @@ function BrandReviews({ brand, brands }: { brand?: PilotBrand; brands?: PilotBra
       <div className={s.wrap}>
         <div className={s.banner}>
           <Mark name="shield" />
-          {t('mp_sandbox', 'Test only. Nothing will be published.')}
+          {process.env.NEXT_PUBLIC_MALI_PRODUCTION === 'true'
+            ? t('ml_review_only', 'Approvals do not publish automatically.')
+            : t('mp_sandbox', 'Test only. Nothing will be published.')}
         </div>
         <div className={s.title}>
           <h1>{t('mp_reviews', 'Approvals')}</h1>
@@ -313,7 +315,7 @@ function BrandReviews({ brand, brands }: { brand?: PilotBrand; brands?: PilotBra
             <div
               className={s.tabs}
               role="group"
-              aria-label={t('mp_parts', 'Pilot drafts')}
+              aria-label={process.env.NEXT_PUBLIC_MALI_PRODUCTION === 'true' ? t('mp_reviews', 'Approvals') : t('mp_parts', 'Pilot drafts')}
             >
               {day.indexes.map((i) => {
                 const post = data.posts[i];
@@ -401,7 +403,7 @@ function DraftCard({
     value: string;
     version: string;
   } | null>(null);
-  const simulate = confirm && p.canSimulate;
+  const simulate = process.env.NEXT_PUBLIC_MALI_PRODUCTION !== 'true' && confirm && p.canSimulate;
   const [failed, setFailed] = useState(false);
   const track = useRef<HTMLDivElement>(null);
   const currentSlide = useRef(0);
@@ -651,7 +653,7 @@ function DraftCard({
         </div>
         <h2>{p.title}</h2>
         <p className={s.caption}>{p.caption}</p>
-        {confirm && !p.canSimulate && !p.simulatedFor && (
+        {process.env.NEXT_PUBLIC_MALI_PRODUCTION !== 'true' && confirm && !p.canSimulate && !p.simulatedFor && (
           <p className={s.quiet}>
             {t(
               'mp_expired',
@@ -766,7 +768,9 @@ function DraftCard({
             {pending.kind === 'APPROVAL' ? (
               <p className={s.banner}>
                 <Mark name="shield" />
-                {t(
+                {process.env.NEXT_PUBLIC_MALI_PRODUCTION === 'true'
+                  ? t('ml_review_only', 'Approvals do not publish automatically.')
+                  : t(
                   'mp_sim_note',
                   'Only your decision is saved. This will never send a post to Instagram.',
                 )}

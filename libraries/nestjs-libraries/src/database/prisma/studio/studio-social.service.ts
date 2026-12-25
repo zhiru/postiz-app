@@ -95,7 +95,7 @@ export class StudioSocialService {
       orderBy: { publishDate: 'desc' },
     });
     const history =
-      process.env.MALI_PILOT === 'true' &&
+      (process.env.MALI_PILOT === 'true' || process.env.MALI_PRODUCTION === 'true') &&
       process.env.MALI_STUDIO_LOCAL === 'true'
         ? list.map(localReviewMedia)
         : undefined;
@@ -151,6 +151,7 @@ export class StudioSocialService {
     };
   }
   private async ingest(s: BrandScope, channel: string, history = false) {
+    if (process.env.MALI_PRODUCTION === 'true') throw new ForbiddenException();
     const source = await this.store.channel(s, channel);
     if (
       !supported.includes(source.providerIdentifier) ||

@@ -2047,3 +2047,10 @@ and /studio/export. The translation list gains 387 ms_ strings (including singul
 existing pilot's mp_unavailable message. Running ui-migration-check.sh
 --update recorded those additions without removing previous entries or
 changing feature gates or motion checks. No change to production publishing.
+
+## Instagram photo Stories in Mali Posts
+
+The production-only Stories page adds one route, the scoped /studio/stories
+endpoint and 24 localized labels. The API checks the active brand and the
+configured operator. The live action requires its own confirmation. Drafts,
+review decisions and the offline workers never trigger a Story.

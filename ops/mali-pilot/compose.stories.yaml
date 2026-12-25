@@ -1,0 +1,118 @@
+# Overlay after the isolated workspace and account reader. Supply absolute
+# paths outside the public tree. Provision two encrypted, disjoint key sets.
+services:
+  backend:
+    environment:
+      MALI_PRODUCTION: "true"
+      MALI_PILOT: "false"
+      NEXT_PUBLIC_MALI_PRODUCTION: "true"
+      NEXT_PUBLIC_APP_VERSION: 3.6.204-mali
+    volumes:
+      - type: bind
+        source: ${STORY_PRIVATE:?required}/requests
+        target: /run/stories
+        read_only: true
+        bind:
+          create_host_path: false
+  frontend:
+    environment:
+      MALI_PRODUCTION: "true"
+      MALI_PILOT: "false"
+      NEXT_PUBLIC_MALI_PRODUCTION: "true"
+      NEXT_PUBLIC_APP_VERSION: 3.6.204-mali
+  gateway:
+    environment:
+      MALI_PRODUCTION: "true"
+    volumes:
+      - type: bind
+        source: ${STORY_PRIVATE:?required}/assets
+        target: /run/story-assets
+        read_only: true
+        bind:
+          create_host_path: false
+  publisher:
+    container_name: ${COMPOSE_PROJECT_NAME}-publisher
+    labels:
+      mali.session: ${COMPOSE_PROJECT_NAME}
+      mali.task: instagram-stories
+    image: ghcr.io/gkhankinay/postqueen-app@sha256:9fce4a71f6df569db1982436baeb256ddfab073e831f4886e77ce71559762bba
+    entrypoint: ["node", "/app/story-publisher.cjs"]
+    command: []
+    working_dir: /app
+    user: "1000:1000"
+    read_only: true
+    init: true
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    pids_limit: 72
+    cpus: 0.7
+    mem_limit: 512m
+    memswap_limit: 512m
+    ulimits:
+      core: 0
+    logging:
+      driver: local
+      options: {max-size: 2m, max-file: "2"}
+    networks: [publishout]
+    environment:
+      MALI_PRODUCTION: "true"
+      STORY_ORIGIN: ${PILOT_ORIGIN:?required}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "require('node:http').get({socketPath:'/run/stories/publisher.sock',path:'/ready'},r=>process.exit(r.statusCode===204?0:1)).on('error',()=>process.exit(1))"
+      interval: 30s
+      start_period: 4s
+      timeout: 4s
+      retries: 3
+    volumes:
+      - type: bind
+        source: ${STORY_CODE:?required}/story-publisher.cjs
+        target: /app/story-publisher.cjs
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${STORY_CODE:?required}/reader.cjs
+        target: /app/reader.cjs
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${STORY_PRIVATE:?required}/delivery.key
+        target: /run/delivery-key
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${STORY_PRIVATE:?required}/delivery.safe
+        target: /run/delivery-accounts
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${STORY_PRIVATE:?required}/requests
+        target: /run/stories
+        read_only: false
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${STORY_PRIVATE:?required}/assets
+        target: /run/story-assets
+        read_only: false
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${STORY_JOURNAL:?required}
+        target: /journal
+        read_only: false
+        bind:
+          create_host_path: false
+networks:
+  publishout:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "false"

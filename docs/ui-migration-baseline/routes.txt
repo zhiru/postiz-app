@@ -29,6 +29,7 @@
 /(app)/(site)/perfis/page.tsx
 /(app)/(site)/plugs/page.tsx
 /(app)/(site)/settings/page.tsx
+/(app)/(site)/stories/page.tsx
 /(app)/(site)/third-party/page.tsx
 /(app)/auth/activate/[code]/page.tsx
 /(app)/auth/activate/page.tsx

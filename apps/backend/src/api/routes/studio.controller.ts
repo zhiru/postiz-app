@@ -59,7 +59,10 @@ import {
   type SocialInput,
 } from '@gitroom/nestjs-libraries/dtos/studio/studio.dto';
 
+import { StudioStoryService } from '@gitroom/nestjs-libraries/database/prisma/studio/studio-story.service';
+
 export const studioProviders = [
+  StudioStoryService,
   StudioRepository,
   ReviewLinksRepository,
   ReviewLinksService,
@@ -113,7 +116,18 @@ export class StudioController {
     private readonly report: StudioReportService,
     private readonly social: StudioSocialService,
     private readonly alerts: StudioStatusService,
+    private readonly stories: StudioStoryService,
   ) {}
+  @Get('/stories')
+  @ProfileManage()
+  storyOptions(@Actor() s: ActorScope, @Query('media') media?: string) {
+    return this.stories.options(s, media);
+  }
+  @Post('/stories')
+  @ProfileManage()
+  publishStory(@Actor() s: ActorScope, @Body() input: unknown) {
+    return this.stories.publish(s, input);
+  }
   @Get('/home')
   async home(@Actor() s: ActorScope) {
     const [profile, channels] = await Promise.all([

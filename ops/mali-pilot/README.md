@@ -120,3 +120,47 @@ candidate for review only. It is not installed automatically. Do not
 log either snapshot, put identities in the repository, or expose the
 helper as an HTTP endpoint. Run `python3 -B -m unittest test_binding.py`
 from this directory using synthetic data.
+
+## Production photo Stories
+
+The workspace can run in production while its generic worker stays limited
+to local media. Use `MALI_PRODUCTION=true` with `build-web`. Merge
+`compose.stories.yaml` after the workspace overlays, pointing the gateway,
+backend and frontend at the matching build. Reuse the existing internal
+workspace identity and storage settings. Keep registration closed. The
+workspace API and web service run with `MALI_PILOT=false`. The offline
+worker, automation tests and NeuralTalk simulation have no delivery rights.
+
+Provision a dedicated publisher envelope, a distinct reader envelope, two
+empty socket directories and a durable, private journal. All use the
+service UID, directories 0700, secrets 0400. `STORY_PRIVATE` contains the
+requests and assets directories, delivery.key and delivery.safe.
+`STORY_JOURNAL` must persist across releases. Never put it into an image.
+`STORY_CODE` contains story-publisher.cjs and reader.cjs. Regenerate the
+reader's mounts to point at its separate reader.key and reader.safe.
+Install `provision-stories.cjs` adjacent to the trusted connection-reader.cjs.
+Supply a reviewed policy via a private pipe. The live array binds org,
+profile, channel, username and operators. The review list contains the
+test identities to exclude. Provisioning returns two private sets in
+delivery and reader order, each containing a base64 key, envelope and
+account count. Use only a protected operator pipe. Never log the result.
+Keep the review user disabled and separate until an explicit review.
+
+In the selected brand, open Instagram Stories, choose a vertical photo,
+check the username, then review and confirm publication. No schedule or
+review decision can trigger a send. The API reads only brand-owned local
+images. The gateway can read only an ephemeral random JPEG during
+processing. The publisher is the only service with outbound delivery.
+It accepts no captions, arbitrary URL, queue work or caller-provided token.
+The publisher locks the image per Instagram identity on disk before the
+single publish operation. A matching receipt can be reconciled without
+another publish. An ambiguous response must be checked against active
+Stories and the private journal. Never clear a lock to retry a live post.
+
+For rollback, block the sender, preserve the journal, restore the prior
+web/API/gateway/reader combination and check identities and queue counts.
+Do not restore an old database over live changes or resend existing posts.
+An Instagram publication already confirmed is independent of a rollback.
+Run the socket specs, API access tests and production build before enabling
+the new button. Confirm the public page requires sign-in and inactive
+temporary media return 404.

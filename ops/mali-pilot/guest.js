@@ -27,7 +27,7 @@ function checkApproval() {
   el("approve").disabled = !mayApprove();
 }
 if (invite) {
-  document.title = "Convite privado · PostQueen";
+  document.title = "Convite privado · Mali Posts";
   set("title", "Convite privado");
 }
 async function api(body) {
@@ -259,7 +259,7 @@ el("respond").onsubmit = (e) => {
     return guard(async () => {
       await api({ action: "accept", name });
       show("respond", false);
-      message("Convite aceito na homologação. Você já pode fechar a página.");
+      message("Convite de teste aceito. Você já pode fechar a página.");
     });
   if (kind === "APPROVAL" && !mayApprove())
     return message("Confira as mídias antes de aprovar.", true);

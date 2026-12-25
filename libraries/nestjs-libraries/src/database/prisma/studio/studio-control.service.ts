@@ -41,7 +41,7 @@ const reading = z.strictObject({
 });
 export function canReadConnections(s: ActorScope) {
   return (
-    process.env.MALI_PILOT === 'true' &&
+    (process.env.MALI_PILOT === 'true' || process.env.MALI_PRODUCTION === 'true') &&
     process.env.MALI_STUDIO_LOCAL === 'true' &&
     process.env.MALI_CONNECTION_READER === 'true' &&
     ['OWNER', 'MANAGER'].includes(s.role)
@@ -192,7 +192,7 @@ export class StudioControlService {
       hasKey: !!own?.apiKey,
       invites,
       zernio: !!access,
-      accounts: sandboxDirectory.map((a) => {
+      accounts: (process.env.MALI_PRODUCTION === 'true' ? [] : sandboxDirectory).map((a) => {
         const row = linked.find((i) => i.internalId === localId(a.id));
         return {
           ...a,
@@ -310,6 +310,7 @@ export class StudioControlService {
       });
       return { ...result, path: '/convite/' + result.id, code };
     }
+    if (process.env.MALI_PRODUCTION === 'true' && b.action === 'connect') throw new ForbiddenException();
     if (b.action === 'connect')
       return this.store.atomic((tx) => this.connect(tx, s, b.account));
     if (!('id' in b)) throw new BadRequestException();

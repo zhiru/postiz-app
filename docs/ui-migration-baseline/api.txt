@@ -167,6 +167,7 @@
 /signatures/default
 /studio
 /studio/export
+/studio/stories
 /switch-search-${name}
 /third-party
 /third-party/${identifier}

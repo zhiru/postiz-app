@@ -150,7 +150,7 @@ function Selection({ initial, list }: { initial: string; list: Draft[] }) {
                     href={'/piloto?post=' + encodeURIComponent(draft.id)}
                     icon={MessagesSquare}
                   >
-                    {t('ms_internal_pilot', 'Internal pilot')}
+                    {process.env.NEXT_PUBLIC_MALI_PRODUCTION === 'true' ? t('mp_reviews', 'Approvals') : t('ms_internal_pilot', 'Internal pilot')}
                   </Jump>
                 )}
               </div>

@@ -72,15 +72,16 @@ import { PilotReviewsRepository } from '@gitroom/nestjs-libraries/database/prism
 import { StudioController, StudioGuestController, studioProviders } from './routes/studio.controller';
 
 const maliPort = process.env.MALI_COMPATIBILITY_PORT === 'true';
-const pilot = maliPort && process.env.MALI_PILOT === 'true' &&
+const workspace = maliPort && (process.env.MALI_PILOT === 'true' ||
+  (process.env.MALI_PILOT === 'false' && process.env.MALI_PRODUCTION === 'true')) &&
   process.env.MALI_AUTOMATION_SIMULATION === 'true' &&
   process.env.MALI_NEURALTALK_SIMULATION === 'true' &&
   !!process.env.MALI_PILOT_BATCH;
-const studio = pilot && process.env.NEXT_PUBLIC_MALI_STUDIO === 'true' &&
+const studio = workspace && process.env.NEXT_PUBLIC_MALI_STUDIO === 'true' &&
   process.env.MALI_STUDIO_LOCAL === 'true';
 const authenticatedController = [
   ...(studio ? [StudioController] : []),
-  ...(pilot ? [PilotReviewsController] : []),
+  ...(workspace ? [PilotReviewsController] : []),
   ...(maliPort ? [ProfilesController, FlowsController, AutomationsInboxController, NeuralTalkIntegrationsController] : []),
   UsersController,
   AnalyticsController,
@@ -137,7 +138,7 @@ const authenticatedController = [
       ],
   providers: [
     ...(studio ? studioProviders : []),
-    ...(pilot ? [PilotReviewsRepository, PilotReviewsService] : []),
+    ...(workspace ? [PilotReviewsRepository, PilotReviewsService] : []),
     AuthService,
     StripeService,
     PaymentService,

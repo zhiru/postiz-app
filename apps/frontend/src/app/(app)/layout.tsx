@@ -68,8 +68,8 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   metadataBase: metadataBaseUrl(),
   title: {
-    default: process.env.NEXT_PUBLIC_MALI_STUDIO==='true' ? 'PostQueen · Homologação' : 'Mali Posts',
-    template: process.env.NEXT_PUBLIC_MALI_STUDIO==='true' ? '%s · PostQueen' : '%s · Mali Posts',
+    default: process.env.NEXT_PUBLIC_MALI_STUDIO==='true' && process.env.NEXT_PUBLIC_MALI_PRODUCTION !== 'true' ? 'PostQueen · Homologação' : 'Mali Posts',
+    template: process.env.NEXT_PUBLIC_MALI_STUDIO==='true' && process.env.NEXT_PUBLIC_MALI_PRODUCTION !== 'true' ? '%s · PostQueen' : '%s · Mali Posts',
   },
   description:
     'Schedule and generate posts with AI across 30+ social and chat channels.',

@@ -9,7 +9,7 @@ export const metadata = {
 
 export default function PilotPage() {
   if (
-    process.env.MALI_PILOT !== 'true' ||
+    (process.env.MALI_PILOT !== 'true' && process.env.NEXT_PUBLIC_MALI_PRODUCTION !== 'true') ||
     process.env.MALI_COMPATIBILITY_PORT !== 'true'
   )
     notFound();

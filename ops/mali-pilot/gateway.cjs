@@ -17,7 +17,16 @@ if (
 const reviewers = require("./reviewers.cjs");
 const publicInfo = require("./public-info.cjs");
 const robots = readFileSync(join(__dirname, "robots.txt"), "utf8");
-const login = readFileSync(join(__dirname, "login.html"), "utf8");
+const production = process.env.MALI_PRODUCTION === "true";
+const login = readFileSync(join(__dirname, "login.html"), "utf8")
+  .replace("<!--mode-title-->", production ? "" : " · Homologação")
+  .replace("<!--mode-tag-->", production ? "" : "<small>Homologação</small>")
+  .replace("<!--mode-copy-->", production
+    ? "Entre para criar e revisar as publicações da sua marca."
+    : "Entre para revisar as publicações da sua marca.")
+  .replace("<!--mode-hint-->", production
+    ? "A aprovação não publica automaticamente. Confirme a conta antes de publicar um Story."
+    : "Ambiente de teste. As alterações ficam salvas aqui. Nenhum conteúdo vai para as redes sociais.");
 // The private alias mapping is never embedded in a page or client bundle.
 const aliases = process.env.PILOT_EMAIL_MAP
   ? JSON.parse(readFileSync(process.env.PILOT_EMAIL_MAP, "utf8"))
@@ -267,10 +276,10 @@ async function media(req, res, file) {
 const gates = {
   // A cached workspace tab may not yet send a brand. Never turn that into
   // a read or a draft for the default brand. Profile discovery stays global.
-  needsBrand: /^\/api\/(?:analytics|integrations|posts|sets|signatures|media|autopost|webhooks|notifications)(?:\/|$)/,
+  needsBrand: /^\/api\/(?:studio\/stories|analytics|integrations|posts|sets|signatures|media|autopost|webhooks|notifications)(?:\/|$)/,
   read: /^\/api\/(?:studio|profiles|flows|automations|analytics|integrations|pilot-reviews|posts|sets|signatures|media|settings|notifications|announcements|autopost|webhooks|clipping|billing|approved-apps|oauth-app|third-party|user)(?:\/|$)/,
   write:
-    /^\/api\/(?:studio\/(?:reviews|brand|control|social|credentials|rules|repost(?:\/[\w-]+)?)|profiles(?:\/[a-z0-9-]+(?:\/members(?:\/[a-z0-9-]+)?)?)?|posts(?:\/(?:valid|credits|separate-posts|tags(?:\/[\w-]+)?|comments(?:\/[\w-]+(?:\/resolve)?)?|[\w-]+(?:\/(?:comments|repeat|date|status))?))?|pilot-reviews\/[\w-]+\/review-comments|signatures(?:\/[\w-]+)?|sets(?:\/[\w-]+)?|media\/(?:upload-server|upload-simple|information|[\w-]+)|flows(?:\/[\w-]+(?:\/(?:canvas|quick-update|status))?)?|automations(?:\/[\w-]+(?:\/activate)?)?|integrations\/(?:neuraltalk\/(?:simulation|channels\/[\w-]+\/publications)|[\w-]+\/(?:time|nickname|custom-name|customer-name|group))|user\/(?:personal|timezone|email-notifications|review-ask|product-news)|notifications(?:\/[\w-]+)?)\/?$/i,
+    /^\/api\/(?:studio\/(?:stories|reviews|brand|control|social|credentials|rules|repost(?:\/[\w-]+)?)|profiles(?:\/[a-z0-9-]+(?:\/members(?:\/[a-z0-9-]+)?)?)?|posts(?:\/(?:valid|credits|separate-posts|tags(?:\/[\w-]+)?|comments(?:\/[\w-]+(?:\/resolve)?)?|[\w-]+(?:\/(?:comments|repeat|date|status))?))?|pilot-reviews\/[\w-]+\/review-comments|signatures(?:\/[\w-]+)?|sets(?:\/[\w-]+)?|media\/(?:upload-server|upload-simple|information|[\w-]+)|flows(?:\/[\w-]+(?:\/(?:canvas|quick-update|status))?)?|automations(?:\/[\w-]+(?:\/activate)?)?|integrations\/(?:neuraltalk\/(?:simulation|channels\/[\w-]+\/publications)|[\w-]+\/(?:time|nickname|custom-name|customer-name|group))|user\/(?:personal|timezone|email-notifications|review-ask|product-news)|notifications(?:\/[\w-]+)?)\/?$/i,
   blocked:
     /^\/api\/(?:integrations\/(?:social|provider|telegram|moltbook|neuraltalk\/(?:connect|default-connection|accounts|inboxes))|user\/(?:impersonate|password|api-key|delete-account|identities\/)|flows\/webhook-config|analytics\/refresh|posts\/(?:generator|group\/[^/]+\/debug-export)|media\/generate-|billing\/(?:portal|checkout))/,
 };
@@ -280,7 +289,9 @@ function refuse(res) {
     403,
     JSON.stringify({
       message:
-        "Indisponível na homologação. Use os canais de simulação e dados de teste.",
+        production
+          ? "Ação indisponível. Para publicar uma foto, use Instagram Stories na marca habilitada."
+          : "Indisponível na homologação. Use os canais de simulação e dados de teste.",
     }),
     "application/json; charset=utf-8",
   );
@@ -325,7 +336,7 @@ function targetAfterLogin(url) {
     "/",
   )[0];
   if (
-    /^(?:piloto|perfis|automacoes|neuraltalk|analytics|settings|channels|media|comparativo|connections|launches)$/.test(
+    /^(?:piloto|perfis|automacoes|neuraltalk|analytics|settings|channels|media|comparativo|connections|launches|stories)$/.test(
       to,
     )
   )
@@ -420,7 +431,7 @@ async function forward(req, res, url, api, session) {
         }
         if (
           /^\/api\/posts\/?$/.test(path) &&
-          !["draft", "schedule"].includes(input?.type)
+          !(production ? ["draft"] : ["draft", "schedule"]).includes(input?.type)
         )
           return refuse(res);
         init.body = data;
@@ -633,6 +644,31 @@ async function guest(req, res, match, read) {
   );
 }
 
+// Only the short-lived JPEG copy is accessible without a session.
+// This socket cannot publish, look up accounts or fetch library files.
+function storyPhoto(req, res, path) {
+  return new Promise((resolve, reject) => {
+    const request = http.request({
+      socketPath: "/run/story-assets/media.sock",
+      method: req.method, path, agent: false, signal: AbortSignal.timeout(12000),
+    }, (reply) => {
+      const size = Number(reply.headers["content-length"]);
+      if (reply.statusCode !== 200 || reply.headers["content-type"] !== "image/jpeg" ||
+          !Number.isSafeInteger(size) || size < 1 || size > 8 * 1024 * 1024) {
+        reply.resume();
+        return resolve(send(res, 404));
+      }
+      res.writeHead(200, {
+        "Content-Type": "image/jpeg", "Content-Length": size,
+        "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+      });
+      pipeline(reply, res).then(resolve, reject);
+    });
+    request.on("error", reject);
+    request.end();
+  });
+}
+
 async function serve(req, res) {
   res.setHeader("Cache-Control", "private, no-store");
   res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
@@ -677,6 +713,11 @@ async function serve(req, res) {
       req.headers.origin !== origin)
   )
     return send(res, 403);
+  if (path.startsWith("/story-media/")) {
+    if (!production || !read || req.url !== path || !/^\/story-media\/[0-9a-f]{64}\.jpg$/.test(path))
+      return send(res, 404);
+    return storyPhoto(req, res, path);
+  }
   const info = publicInfo.get(path.replace(/\/$/, ""));
   if (info) {
     if (!read) {
@@ -729,7 +770,9 @@ async function serve(req, res) {
         : refuse(res);
   }
   if (read && path === "/robots.txt")
-    return send(res, 200, robots);
+    return send(res, 200, production
+      ? robots.replace("User-agent: facebookexternalhit\n", "User-agent: facebookexternalhit\nAllow: /story-media/\n")
+      : robots);
   if (read && (path === "/favicon.ico" || path === "/branding/mali-icon.svg"))
     return media(req, res, "/branding/mali-icon.svg");
   if (
@@ -788,6 +831,9 @@ async function serve(req, res) {
   )
     return media(req, res, "/media" + path.slice(8));
   if (api) {
+    if (path.startsWith("/api/studio/stories") &&
+        (!production || path !== "/api/studio/stories" ||
+          (!read && (req.method !== "POST" || url.search)))) return refuse(res);
     if (
       gates.blocked.test(path) ||
       (gates.needsBrand.test(path) && path !== "/api/notifications/stream" && !req.headers.showprofile) ||
