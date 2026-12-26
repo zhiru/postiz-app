@@ -494,6 +494,16 @@ export class PostsService {
     });
   }
 
+  // A previous owner knows the post ID. Only posts created after the last
+  // organization transfer can still use the legacy ID-only share URL.
+  async getLegacyPreviewOrganizationId(id: string) {
+    const post = await this._postRepository.getPreviewScope(id);
+    if (!post) return null;
+    const lastMove = post.integration.transferHistory[0];
+    if (lastMove && post.createdAt <= lastMove.createdAt) return null;
+    return post.organizationId;
+  }
+
   async getPostsRecursively(
     id: string,
     includeIntegration = false,
@@ -2472,10 +2482,15 @@ export class PostsService {
     return date.clone().add(num, 'minutes').format('YYYY-MM-DDTHH:mm:00');
   }
 
-  async getComments(previewId: string) {
-    const posts = await this.getPostsRecursively(previewId, false);
+  async getComments(previewId: string, organizationId: string) {
+    const posts = await this.getPostsRecursively(
+      previewId,
+      false,
+      organizationId
+    );
     const comments = await this._postRepository.getCommentsForPosts(
-      posts.map((p) => p.id)
+      posts.map((p) => p.id),
+      organizationId
     );
 
     return comments.map((comment) => ({
@@ -2505,7 +2520,7 @@ export class PostsService {
     orgId?: string,
     profileId?: string
   ) {
-    const posts = await this.getPostsRecursively(previewId, false);
+    const posts = await this.getPostsRecursively(previewId, false, orgId);
     if (
       !posts.length ||
       (orgId &&

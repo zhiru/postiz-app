@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  NotFoundException,
   Param,
   Post,
   Query,
@@ -31,6 +32,7 @@ import { CommentKind } from '@prisma/client';
 import { buildAgentSkillMarkdown } from '@gitroom/nestjs-libraries/agent/agent.skill.template';
 import { SkipProfileAccess } from '@gitroom/nestjs-libraries/services/auth/profile-access/profile-access.decorators';
 import { CreatePublicCommentDto } from '@gitroom/nestjs-libraries/dtos/comments/add.comment.dto';
+import { serializePreview } from './posts.preview';
 
 const pump = promisify(pipeline);
 
@@ -81,30 +83,28 @@ export class PublicController {
   }
 
   @Get(`/posts/:id`)
-  async getPreview(@Param('id') id: string) {
-    // the batch only links the posts in the dashboard, it stays out of the
-    // public preview. Provider settings may contain private recipient IDs.
-    return (await this._postsService.getPostsRecursively(id, true)).map(
-      ({ childrenPost, batchId, settings, ...p }) => ({
-        ...p,
-        ...(p.integration
-          ? {
-              integration: {
-                id: p.integration.id,
-                name: p.integration.name,
-                picture: p.integration.picture,
-                providerIdentifier: p.integration.providerIdentifier,
-                profile: p.integration.profile,
-              },
-            }
-          : {}),
-      })
+  async getPreview(@Param('id') id: string, @Query('token') token?: string) {
+    const link =
+      token && (await this._reviewLinksService.resolveToken(id, token));
+    const orgId = link
+      ? link.organizationId
+      : await this._postsService.getLegacyPreviewOrganizationId(id);
+    if (!orgId) return [];
+    return serializePreview(
+      await this._postsService.getPostsRecursively(id, true, orgId)
     );
   }
 
   @Get(`/posts/:id/comments`)
   async getComments(@Param('id') postId: string) {
-    return { comments: await this._postsService.getComments(postId) };
+    const orgId = await this._postsService.getLegacyPreviewOrganizationId(
+      postId
+    );
+    return {
+      comments: orgId
+        ? await this._postsService.getComments(postId, orgId)
+        : [],
+    };
   }
 
   @Get('/posts/:id/review-comments')
@@ -197,7 +197,17 @@ export class PublicController {
     @Body() body: CreatePublicCommentDto,
     @RealIP() ip: string
   ) {
-    return this._postsService.createPublicComment(postId, body, null, ip);
+    const orgId = await this._postsService.getLegacyPreviewOrganizationId(
+      postId
+    );
+    if (!orgId) throw new NotFoundException('Post not found');
+    return this._postsService.createPublicComment(
+      postId,
+      body,
+      null,
+      ip,
+      orgId
+    );
   }
 
   @Post('/t')

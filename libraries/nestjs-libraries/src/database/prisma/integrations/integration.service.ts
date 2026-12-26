@@ -1,3 +1,4 @@
+import type { TransferDestination } from '@gitroom/nestjs-libraries/dtos/integrations/integration.profile.dto';
 import {
   forwardRef,
   HttpException,
@@ -326,6 +327,22 @@ export class IntegrationService {
     return this._integrationRepository.setBetweenRefreshSteps(id);
   }
 
+  saveRefreshedTokens(
+    integration: Integration,
+    oneTimeToken: boolean,
+    credentials: {
+      accessToken: string;
+      refreshToken?: string;
+      expiresIn?: number;
+    }
+  ) {
+    return this._integrationRepository.saveRefreshedTokens(
+      integration,
+      oneTimeToken,
+      credentials
+    );
+  }
+
   async refreshTokens() {
     const integrations = await this._integrationRepository.needsToBeRefreshed();
     for (const integration of integrations) {
@@ -350,18 +367,10 @@ export class IntegrationService {
             provider
           );
           if (healed) {
-            await this.createOrUpdateIntegration(
-              undefined,
+            await this.saveRefreshedTokens(
+              integration,
               !!provider.oneTimeToken,
-              integration.organizationId,
-              integration.name,
-              undefined,
-              'social',
-              integration.internalId,
-              integration.providerIdentifier,
-              healed.accessToken,
-              healed.refreshToken,
-              healed.expiresIn
+              healed
             );
             continue;
           }
@@ -388,20 +397,10 @@ export class IntegrationService {
           continue;
         }
 
-        const { refreshToken, accessToken, expiresIn } = data;
-
-        await this.createOrUpdateIntegration(
-          undefined,
+        await this.saveRefreshedTokens(
+          integration,
           !!provider.oneTimeToken,
-          integration.organizationId,
-          integration.name,
-          undefined,
-          'social',
-          integration.internalId,
-          integration.providerIdentifier,
-          accessToken,
-          refreshToken,
-          expiresIn
+          data
         );
       } catch (err) {
         // Erro inesperado (ex.: provider desconhecido, decrypt falhou) nao pode
@@ -444,46 +443,143 @@ export class IntegrationService {
     }
   }
 
-  async transferToProfile(org: string, id: string, profileId: string) {
-    const integration = await this._integrationRepository.getIntegrationById(
+  resolveTransferredChannel(
+    sourceOrganizationId: string,
+    integrationId?: string,
+    postId?: string
+  ) {
+    return this._integrationRepository.resolveTransferredChannel(
+      sourceOrganizationId,
+      integrationId,
+      postId
+    );
+  }
+
+  private async transferSource(org: string, id: string) {
+    const channel = await this._integrationRepository.getIntegrationById(
       org,
       id
     );
-    if (!integration) {
-      throw new HttpException('Integration not found', HttpStatus.NOT_FOUND);
+    if (!channel) {
+      throw new HttpException('integration_not_found', HttpStatus.NOT_FOUND);
     }
+    return channel;
+  }
+
+  private async manageableDestinations(org: string, userId: string) {
+    if (!userId) throw new HttpException('forbidden', HttpStatus.FORBIDDEN);
+    const destinations = await this._integrationRepository.transferDestinations(
+      userId
+    );
+    if (!destinations.some((d) => d.id === org)) {
+      throw new HttpException('forbidden', HttpStatus.FORBIDDEN);
+    }
+    return destinations;
+  }
+
+  async transferDestinations(
+    org: string,
+    id: string,
+    userId: string
+  ): Promise<TransferDestination[]> {
+    const destinations = await this.manageableDestinations(org, userId);
+    await this.transferSource(org, id);
+    return destinations.filter((d) => d.profiles.length > 0);
+  }
+
+  private async checkTransferCredentials(
+    integration: Integration,
+    sourceOrgId: string,
+    targetOrgId: string,
+    targetProfileId: string
+  ) {
+    // Use exactly the credential resolution used by refresh. A refresh token
+    // cannot be safely moved to another OAuth client or provider instance.
+    const [source, target] = await Promise.all([
+      this._integrationManager.getProviderCredentials(
+        integration.providerIdentifier,
+        sourceOrgId,
+        integration.profileId || undefined
+      ),
+      this._integrationManager.getProviderCredentials(
+        integration.providerIdentifier,
+        targetOrgId,
+        targetProfileId
+      ),
+    ]);
+    if (
+      ['clientId', 'clientSecret', 'instanceUrl'].some(
+        (key) => (source?.[key] || '') !== (target?.[key] || '')
+      )
+    ) {
+      throw new HttpException('incompatible_credentials', HttpStatus.CONFLICT);
+    }
+  }
+
+  async transferToOrganization(
+    input: {
+      userId: string;
+      integrationId: string;
+      sourceOrgId: string;
+      targetOrgId: string;
+      targetProfileId: string;
+    },
+    getChannelLimit: (orgId: string) => Promise<number | undefined>
+  ) {
+    const { sourceOrgId, targetOrgId, targetProfileId, integrationId, userId } =
+      input;
+    const destinations = await this.manageableDestinations(sourceOrgId, userId);
+    if (
+      sourceOrgId === targetOrgId ||
+      !destinations.some(
+        (d) =>
+          d.id === targetOrgId &&
+          d.profiles.some((p) => p.id === targetProfileId)
+      )
+    ) {
+      throw new HttpException('forbidden', HttpStatus.FORBIDDEN);
+    }
+
+    const integration = await this.transferSource(sourceOrgId, integrationId);
+    await this.checkTransferCredentials(
+      integration,
+      sourceOrgId,
+      targetOrgId,
+      targetProfileId
+    );
+    const provider = this._integrationManager.getSocialIntegration(
+      integration.providerIdentifier
+    );
+    const result = await this._integrationRepository.transferToOrganization({
+      ...input,
+      sourceProfileId: integration.profileId,
+      sourceProvider: integration.providerIdentifier,
+      oneTimeToken: !!provider?.oneTimeToken,
+      channelLimit: await getChannelLimit(targetOrgId),
+    });
+    if ('blocked' in result) {
+      const { blocked } = result;
+      const status =
+        blocked === 'forbidden'
+          ? HttpStatus.FORBIDDEN
+          : blocked === 'integration_not_found' ||
+            blocked === 'profile_not_found'
+          ? HttpStatus.NOT_FOUND
+          : HttpStatus.CONFLICT;
+      throw new HttpException(blocked, status);
+    }
+    return result;
+  }
+
+  async transferToProfile(org: string, id: string, profileId: string) {
+    const integration = await this.transferSource(org, id);
     if (integration.profileId === profileId) {
       throw new HttpException(
         'Channel already belongs to this profile',
         HttpStatus.BAD_REQUEST
       );
     }
-
-    // O refresh resolve client_id/secret pelo perfil do canal: o refresh_token
-    // so vale com o mesmo app OAuth que o emitiu. Compara sem expor valores.
-    const [source, target] = await Promise.all([
-      this._integrationManager.getProviderCredentials(
-        integration.providerIdentifier,
-        org,
-        integration.profileId || undefined
-      ),
-      this._integrationManager.getProviderCredentials(
-        integration.providerIdentifier,
-        org,
-        profileId
-      ),
-    ]);
-    if (
-      (source?.clientId || '') !== (target?.clientId || '') ||
-      (source?.clientSecret || '') !== (target?.clientSecret || '') ||
-      (source?.instanceUrl || '') !== (target?.instanceUrl || '')
-    ) {
-      throw new HttpException(
-        'O perfil de destino usa outro app da rede; reconecte o canal lá.',
-        HttpStatus.CONFLICT
-      );
-    }
-
+    await this.checkTransferCredentials(integration, org, org, profileId);
     const result = await this._integrationRepository.transferToProfile(
       org,
       id,
@@ -491,9 +587,7 @@ export class IntegrationService {
     );
     if ('blocked' in result) {
       throw new HttpException(
-        result.blocked === 'profile_not_found'
-          ? 'Profile not found'
-          : 'Remova as regras de repost deste canal antes de mover para outro perfil.',
+        result.blocked,
         result.blocked === 'profile_not_found'
           ? HttpStatus.NOT_FOUND
           : HttpStatus.CONFLICT

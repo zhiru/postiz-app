@@ -7,6 +7,8 @@ Fork do [Postiz](https://github.com/gitroomhq/postiz-app) (AGPL-3.0).
 
 ## [Unreleased]
 
+- Administradores podem [transferir um canal entre organizações](docs/product/transferencia-de-canal.md) pelo calendário. O destino precisa usar o mesmo cliente OAuth. A transferência mantém o histórico e os agendamentos, revoga os links de revisão antigos e preserva os recursos compartilhados na origem.
+
 - Super administradores podem convidar outro super administrador em Configurações > Equipe. A opção só aparece para quem já é super administrador e o servidor recusa o convite vindo de administrador ou usuário.
 - Corrigida a seleção do Instagram quando a mesma pessoa autoriza o Facebook Business em mais de um perfil da organização.
 

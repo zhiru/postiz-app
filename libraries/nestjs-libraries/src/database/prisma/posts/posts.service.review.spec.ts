@@ -58,6 +58,29 @@ describe('PostsService - revisao (aprovar/comentar por perfil)', () => {
     service = buildService(repo);
   });
 
+  it.each([
+    [null, 'org'],
+    [99, 'org'],
+    [100, null],
+    [101, null],
+  ])(
+    'limits legacy previews to posts created after the last transfer (%s)',
+    async (lastTransfer, expected) => {
+      repo.getPreviewScope.mockResolvedValue({
+        organizationId: 'org',
+        createdAt: new Date(100),
+        integration: {
+          transferHistory: lastTransfer
+            ? [{ createdAt: new Date(lastTransfer) }]
+            : [],
+        },
+      });
+      expect(await service.getLegacyPreviewOrganizationId('post')).toBe(
+        expected
+      );
+    }
+  );
+
   describe('createReview', () => {
     it('lanca 404 quando o post nao pertence a org', async () => {
       repo.getPostProfileScope.mockResolvedValue(null as any);

@@ -785,6 +785,25 @@ export class PostsRepository {
     });
   }
 
+  getPreviewScope(id: string) {
+    return this._post.model.post.findUnique({
+      where: { id, deletedAt: null },
+      select: {
+        organizationId: true,
+        createdAt: true,
+        integration: {
+          select: {
+            transferHistory: {
+              orderBy: { createdAt: 'desc' },
+              take: 1,
+              select: { createdAt: true },
+            },
+          },
+        },
+      },
+    });
+  }
+
   getPost(
     id: string,
     includeIntegration = false,
@@ -1609,9 +1628,10 @@ export class PostsRepository {
     );
   }
 
-  getCommentsForPosts(postIds: string[]) {
+  getCommentsForPosts(postIds: string[], organizationId: string) {
     return this._comments.model.comments.findMany({
       where: {
+        organizationId,
         postId: {
           in: postIds,
         },

@@ -105,7 +105,12 @@ export const Menu: FC<{
   const fetch = useFetch();
   const router = useRouter();
   const { extensionId } = useVariables();
-  const { integrations, reloadCalendarView } = useCalendar();
+  const {
+    integrations,
+    reloadCalendarView,
+    selectedChannels,
+    setSelectedChannels,
+  } = useCalendar();
   const toast = useToaster();
   const modal = useModals();
   const [show, setShow] = useState<false | { x: number; y: number }>(false);
@@ -403,14 +408,22 @@ export const Menu: FC<{
     });
     setShow(false);
   }, [integrations, t]);
-  const transferProfile = useCallback(() => {
+  const transferChannel = () => {
     modal.openModal({
-      title: t('move_to_another_profile', 'Move to another profile'),
+      title: t('move_channel', 'Transfer channel'),
+      size: '540px',
       children: (close) => (
         <TransferProfileModal
           id={id}
+          name={findIntegration?.name}
           close={close}
           onSave={() => {
+            if (selectedChannels?.includes(id)) {
+              const remaining = selectedChannels.filter(
+                (channel) => channel !== id
+              );
+              setSelectedChannels(remaining.length ? remaining : null);
+            }
             mutate();
             reloadCalendarView();
           }}
@@ -418,7 +431,7 @@ export const Menu: FC<{
       ),
     });
     setShow(false);
-  }, [id, t, mutate, reloadCalendarView]);
+  };
   const resetChannelName = useCallback(async () => {
     await fetch(`/integrations/${id}/custom-name`, {
       method: 'PUT',
@@ -707,9 +720,9 @@ export const Menu: FC<{
                 <button
                   type="button"
                   className="flex gap-[12px] items-center py-[8px] px-[10px] text-[14px]"
-                  onClick={transferProfile}
+                  onClick={transferChannel}
                 >
-                  {t('move_to_another_profile', 'Move to another profile')}
+                  {t('move_channel', 'Transfer channel')}
                 </button>
               )}
               <div

@@ -7,6 +7,9 @@ jest.mock(
   () => ({ RefreshIntegrationService: class {} })
 );
 import { PostsSyncService } from './posts-sync.service';
+import { RefreshToken } from '@gitroom/nestjs-libraries/integrations/social.abstract';
+import { EncryptionService } from '@gitroom/nestjs-libraries/crypto/encryption.service';
+import { encryptIntegrationToken } from '@gitroom/nestjs-libraries/crypto/integration-token.helper';
 import { Test } from '@nestjs/testing';
 
 describe('post synchronization service', () => {
@@ -23,6 +26,7 @@ describe('post synchronization service', () => {
     provider: any,
     posts: any,
     start: jest.Mock,
+    refresh: jest.Mock,
     service: PostsSyncService;
   beforeEach(() => {
     repository = {
@@ -36,13 +40,28 @@ describe('post synchronization service', () => {
     };
     posts = { importPlatformPost: jest.fn().mockResolvedValue(true) };
     start = jest.fn().mockResolvedValue({});
+    refresh = jest.fn().mockResolvedValue({ accessToken: 'renewed' });
     service = new PostsSyncService(
       repository,
       posts,
       { getSocialIntegration: () => provider } as any,
       { client: { getRawClient: () => ({ workflow: { start } }) } } as any,
-      {} as any
+      { refresh } as any
     );
+  });
+
+  it('keeps the stored refresh token for the conditional update after a provider retry', async () => {
+    const stored = encryptIntegrationToken(new EncryptionService(), 'test-token');
+    repository.get.mockResolvedValueOnce({ ...integration, refreshToken: stored });
+    provider.listPublishedPosts.mockRejectedValueOnce(
+      new RefreshToken('provider', '{}', '')
+    );
+    await service.page('org', 'channel', false);
+    expect(refresh).toHaveBeenCalledWith(
+      expect.objectContaining({ refreshToken: stored }),
+      'external posts synchronization'
+    );
+    expect(provider.listPublishedPosts).toHaveBeenCalledTimes(2);
   });
 
   it('reads active Stories on every first-page refresh without altering workflow parameters', async () => {

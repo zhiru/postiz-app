@@ -12,7 +12,6 @@ import {
 import { Integration, Post, State } from '@prisma/client';
 import { stripHtmlValidation } from '@gitroom/helpers/utils/strip.html.validation';
 import { IntegrationManager } from '@gitroom/nestjs-libraries/integrations/integration.manager';
-import { ssrfSafeFetch } from '@gitroom/nestjs-libraries/dtos/webhooks/ssrf.safe.dispatcher';
 import {
   AuthTokenDetails,
   PendingCheckResponse,
@@ -37,6 +36,7 @@ import {
 } from '@gitroom/nestjs-libraries/temporal/temporal.heartbeat';
 import { assertSafePendingData } from '@gitroom/nestjs-libraries/temporal/pending-post-state';
 import { selectPostWorkflowVersion } from '@gitroom/nestjs-libraries/temporal/post-workflow-version';
+import { transferredChannel, workflowChannel } from './transferred.channel';
 import {
   BadBody,
   Disconnect,
@@ -104,6 +104,99 @@ export class PostActivity {
     private _flowsService: FlowsService,
     private _encryption: EncryptionService
   ) {}
+
+  // Keep the original timer, run ID and recurrence chain. The transaction
+  // that moves the post is also the point at which its new scope is visible.
+  private async readPublication<T>(
+    orgId: string,
+    postId: string,
+    read: (organizationId: string) => Promise<T>
+  ) {
+    const resolve = async () => {
+      const moved = await transferredChannel(
+        this._integrationService,
+        orgId,
+        undefined,
+        postId
+      );
+      if (moved?.inactive) return null;
+      return moved?.organizationId ?? orgId;
+    };
+    const readScoped = async (org: string) => {
+      if (
+        process.env.STRIPE_SECRET_KEY &&
+        !(await this._subscriptionService.getSubscription(org))
+      ) {
+        return null;
+      }
+      return read(org);
+    };
+    const scope = await resolve();
+    if (!scope) return null;
+    const result = await readScoped(scope);
+    if (result && (!Array.isArray(result) || result.length)) return result;
+
+    // A transfer may commit between the scope lookup and the scoped query.
+    // Only repeat the read when the committed destination actually changed.
+    const next = await resolve();
+    if (!next) return null;
+    return scope === next ? result : readScoped(next);
+  }
+
+  // Older histories (notably V102) captured the integration before sleeping.
+  // Never use the cached token or provider credentials after a transfer.
+  private async currentChannel(integration: Integration) {
+    const current = await workflowChannel(
+      this._integrationService,
+      integration.organizationId,
+      integration.id
+    );
+    if (!current || current.disabled || current.refreshNeeded) {
+      throw new Error('Transferred channel unavailable');
+    }
+    // Preserve a legacy workflow's in-memory refreshed token when its
+    // organization and profile are unchanged.
+    return current.organizationId !== integration.organizationId ||
+      current.profileId !== integration.profileId
+      ? current
+      : integration;
+  }
+
+  private async publicationInputs(integration: Integration, posts: Post[]) {
+    const channel = await this.currentChannel(integration);
+    if (
+      channel.organizationId === integration.organizationId &&
+      channel.profileId === integration.profileId
+    ) {
+      return { channel, posts };
+    }
+
+    // A media or tag reference in a pre-transfer snapshot may now point
+    // back into the source organization. Re-read each item in the new scope.
+    const items = await Promise.all(
+      posts.map(async ({ id }) => {
+        const post = await this._postService.getPostById(
+          id,
+          channel.organizationId
+        );
+        if (
+          !post ||
+          post.deletedAt ||
+          post.integrationId !== channel.id ||
+          post.state === State.DRAFT ||
+          post.state === State.ERROR ||
+          (post.state === State.PUBLISHED &&
+            !post.parentPostId &&
+            !post.intervalInDays)
+        ) {
+          throw new Error('Transferred publication unavailable');
+        }
+        return post;
+      })
+    );
+    return { channel, posts: items };
+  }
+
   @ActivityMethod()
   async getIntegrationById(orgId: string, id: string) {
     return this._integrationService.getIntegrationById(orgId, id);
@@ -121,16 +214,10 @@ export class PostActivity {
 
   @ActivityMethod()
   async getPost(orgId: string, postId: string) {
-    if (process.env.STRIPE_SECRET_KEY) {
-      const subscription = await this._subscriptionService.getSubscription(
-        orgId
-      );
-      if (!subscription) {
-        return false;
-      }
-    }
-    const post = await this._postService.getPostById(postId, orgId);
-    if (post.deletedAt) {
+    const post = await this.readPublication(orgId, postId, (org) =>
+      this._postService.getPostById(postId, org)
+    );
+    if (!post || post.deletedAt) {
       return false;
     }
 
@@ -139,19 +226,8 @@ export class PostActivity {
 
   @ActivityMethod()
   async getPostsList(orgId: string, postId: string) {
-    if (process.env.STRIPE_SECRET_KEY) {
-      const subscription = await this._subscriptionService.getSubscription(
-        orgId
-      );
-      if (!subscription) {
-        return [];
-      }
-    }
-
-    const getPosts = await this._postService.getPostsRecursively(
-      postId,
-      true,
-      orgId
+    const getPosts = await this.readPublication(orgId, postId, (org) =>
+      this._postService.getPostsRecursively(postId, true, org)
     );
     if (!getPosts || getPosts.length === 0 || getPosts[0].parentPostId) {
       return [];
@@ -187,7 +263,9 @@ export class PostActivity {
     integration: Integration,
     posts: Post[]
   ) {
-    integration = this.withDecryptedTokenForkV114(integration);
+    const inputs = await this.publicationInputs(integration, posts);
+    integration = this.withDecryptedTokenForkV114(inputs.channel);
+    posts = inputs.posts;
     // kept only for in-flight postWorkflowV108 runs, which set a
     // heartbeatTimeout on this activity - removing the sender would kill
     // them. Under V109+ (no heartbeatTimeout) this is a no-op and can be
@@ -301,7 +379,9 @@ export class PostActivity {
     posts: Post[],
     allowPending: boolean
   ) {
-    integration = this.withDecryptedTokenForkV114(integration);
+    const inputs = await this.publicationInputs(integration, posts);
+    integration = this.withDecryptedTokenForkV114(inputs.channel);
+    posts = inputs.posts;
     // kept only for in-flight postWorkflowV108 runs, which set a
     // heartbeatTimeout on this activity - removing the sender would kill
     // them. Under V109+ (no heartbeatTimeout) this is a no-op and can be
@@ -409,7 +489,9 @@ export class PostActivity {
 
   @ActivityMethod()
   async checkPostStatus(integration: Integration, pendingData: any) {
-    integration = this.withDecryptedTokenForkV114(integration);
+    integration = this.withDecryptedTokenForkV114(
+      await this.currentChannel(integration)
+    );
     const getIntegration = this._integrationManager.getSocialIntegration(
       integration.providerIdentifier
     );
@@ -425,7 +507,9 @@ export class PostActivity {
 
   @ActivityMethod()
   async finalizePost(integration: Integration, pendingData: any) {
-    integration = this.withDecryptedTokenForkV114(integration);
+    integration = this.withDecryptedTokenForkV114(
+      await this.currentChannel(integration)
+    );
     const getIntegration = this._integrationManager.getSocialIntegration(
       integration.providerIdentifier
     );
@@ -446,8 +530,10 @@ export class PostActivity {
     digest = false,
     type: NotificationType = 'success'
   ) {
+    const moved = await transferredChannel(this._integrationService, orgId);
+    if (moved?.inactive) return;
     await this._notificationService.inAppNotification(
-      orgId,
+      moved?.organizationId ?? orgId,
       subject,
       message,
       sendEmail,
@@ -458,6 +544,7 @@ export class PostActivity {
 
   @ActivityMethod()
   async globalPlugs(integration: Integration) {
+    integration = await this.currentChannel(integration);
     return this._postService.checkPlugs(
       integration.organizationId,
       integration.providerIdentifier,
@@ -472,6 +559,7 @@ export class PostActivity {
 
   @ActivityMethod()
   async internalPlugs(integration: Integration, settings: any) {
+    integration = await this.currentChannel(integration);
     return this._postService.checkInternalPlug(
       integration,
       integration.organizationId,
@@ -490,9 +578,16 @@ export class PostActivity {
         postId,
         integrationId
       );
+      if (post.some((item) => item.integration.id !== integrationId)) return;
+      const channel = await workflowChannel(
+        this._integrationService,
+        orgId,
+        integrationId
+      );
+      if (!channel) return;
 
       await this._webhookService.sendEvent(
-        orgId,
+        channel.organizationId,
         'post.published',
         integrationId,
         post
@@ -530,6 +625,7 @@ export class PostActivity {
   async refreshToken(
     integration: Integration
   ): Promise<false | AuthTokenDetails> {
+    integration = await this.currentChannel(integration);
     const getIntegration = this._integrationManager.getSocialIntegration(
       integration.providerIdentifier
     );
@@ -561,6 +657,7 @@ export class PostActivity {
     integration: Integration,
     cause: string
   ): Promise<false | AuthTokenDetails> {
+    integration = await this.currentChannel(integration);
     const getIntegration = this._integrationManager.getSocialIntegration(
       integration.providerIdentifier
     );
@@ -673,21 +770,10 @@ export class PostActivity {
 
   @ActivityMethod()
   async getPostV114(orgId: string, postId: string) {
-    if (process.env.STRIPE_SECRET_KEY) {
-      const subscription = await this._subscriptionService.getSubscription(
-        orgId
-      );
-      if (!subscription) {
-        return false;
-      }
-    }
-
-    const [post] = await this._postService.getPostsRecursively(
-      postId,
-      true,
-      orgId,
-      true
+    const posts = await this.readPublication(orgId, postId, (org) =>
+      this._postService.getPostsRecursively(postId, true, org, true)
     );
+    const post = posts?.[0];
     return post
       ? this.sanitizePostForWorkflowForkV114(reanchorInterval(post))
       : false;
@@ -695,19 +781,8 @@ export class PostActivity {
 
   @ActivityMethod()
   async getPostsListForkV114(orgId: string, postId: string) {
-    if (process.env.STRIPE_SECRET_KEY) {
-      const subscription = await this._subscriptionService.getSubscription(
-        orgId
-      );
-      if (!subscription) {
-        return [];
-      }
-    }
-
-    const getPosts = await this._postService.getPostsRecursively(
-      postId,
-      true,
-      orgId
+    const getPosts = await this.readPublication(orgId, postId, (org) =>
+      this._postService.getPostsRecursively(postId, true, org)
     );
     if (!getPosts || getPosts.length === 0 || getPosts[0].parentPostId) {
       return [];
@@ -718,20 +793,8 @@ export class PostActivity {
 
   @ActivityMethod()
   async getPostsListV114(orgId: string, postId: string) {
-    if (process.env.STRIPE_SECRET_KEY) {
-      const subscription = await this._subscriptionService.getSubscription(
-        orgId
-      );
-      if (!subscription) {
-        return [];
-      }
-    }
-
-    const getPosts = await this._postService.getPostsRecursively(
-      postId,
-      true,
-      orgId,
-      true
+    const getPosts = await this.readPublication(orgId, postId, (org) =>
+      this._postService.getPostsRecursively(postId, true, org, true)
     );
     if (!getPosts || getPosts.length === 0 || getPosts[0].parentPostId) {
       return [];
@@ -1011,7 +1074,8 @@ export class PostActivity {
     organizationId: string,
     integrationId: string
   ): Promise<Integration> {
-    const integration = await this._integrationService.getIntegrationById(
+    const integration = await workflowChannel(
+      this._integrationService,
       organizationId,
       integrationId
     );
@@ -1106,9 +1170,11 @@ export class PostActivity {
     digest = false,
     type: NotificationType = 'success'
   ) {
+    const moved = await transferredChannel(this._integrationService, orgId);
+    if (moved?.inactive) return;
     return this._notificationService.inAppNotification(
-      orgId,
-      payload,
+      moved?.organizationId ?? orgId,
+      moved ? { ...payload, profileId: moved.profileId } : payload,
       sendEmail,
       digest,
       type
@@ -1167,34 +1233,9 @@ export class PostActivity {
     orgId: string,
     integrationId: string
   ) {
-    const webhooks = (await this._webhookService.getWebhooks(orgId)).filter(
-      (f) => {
-        return (
-          f.integrations.length === 0 ||
-          f.integrations.some((i) => i.integration.id === integrationId)
-        );
-      }
-    );
-
-    const post = await this._postService.getPostByForWebhookId(
-      postId,
-      integrationId
-    );
-    return Promise.all(
-      webhooks.map(async (webhook) => {
-        try {
-          await ssrfSafeFetch(webhook.url, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(post),
-          });
-        } catch (e) {
-          /**empty**/
-        }
-      })
-    );
+    // Both histories use the dispatcher that enforces profile membership and
+    // event subscriptions. An organization-wide listing includes other profiles.
+    return this.sendWebhooks(postId, orgId, integrationId);
   }
 
   @ActivityMethod()

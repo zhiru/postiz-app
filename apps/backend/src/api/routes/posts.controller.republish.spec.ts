@@ -87,6 +87,28 @@ describe('PostsController.changeDate - republicacao explicita', () => {
   });
 });
 
+describe('PostsController.getPreview', () => {
+  it('requires the destination organization and an accessible profile for a private preview', async () => {
+    const { controller, postsService } = buildController();
+    const org = { id: 'destination', users: [{ role: 'USER' }] } as any;
+    postsService.getPostsRecursively.mockResolvedValue([
+      { id: 'post', profileId: 'profile', settings: 'private' } as any,
+    ]);
+    expect(await controller.getPreview(org, null, 'post')).toEqual([]);
+    expect(
+      await controller.getPreview(org, { id: 'other' } as any, 'post')
+    ).toEqual([]);
+    expect(
+      await controller.getPreview(org, { id: 'profile' } as any, 'post')
+    ).toEqual([{ id: 'post', profileId: 'profile' }]);
+    expect(postsService.getPostsRecursively).toHaveBeenCalledWith(
+      'post',
+      true,
+      'destination'
+    );
+  });
+});
+
 describe('PostsController.getNeuralTalkRecipients', () => {
   it('passes only the authenticated organization and resolved profile to the preview service', async () => {
     const preview = jest.fn().mockResolvedValue({ recipients: [] });

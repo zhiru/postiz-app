@@ -198,17 +198,49 @@ export class IntegrationsController {
     return this._integrationService.updateCustomName(org.id, id, body.name);
   }
 
+  @Get('/:id/transfer-destinations')
+  @CheckPolicies([AuthorizationActions.Read, Sections.ADMIN])
+  transferDestinations(
+    @GetOrgFromRequest() org: Organization,
+    @GetUserFromRequest() user: User,
+    @Param('id') id: string
+  ) {
+    return this._integrationService.transferDestinations(org.id, id, user.id);
+  }
+
   @Put('/:id/profile')
   @CheckPolicies([AuthorizationActions.Create, Sections.ADMIN])
   async transferToProfile(
     @GetOrgFromRequest() org: Organization,
+    @GetUserFromRequest() user: User,
     @Param('id') id: string,
     @Body() body: IntegrationProfileDto
   ) {
-    return this._integrationService.transferToProfile(
-      org.id,
-      id,
-      body.profileId
+    if (!body.organizationId || body.organizationId === org.id) {
+      return this._integrationService.transferToProfile(
+        org.id,
+        id,
+        body.profileId
+      );
+    }
+    return this._integrationService.transferToOrganization(
+      {
+        integrationId: id,
+        userId: user.id,
+        sourceOrgId: org.id,
+        targetOrgId: body.organizationId,
+        targetProfileId: body.profileId,
+      },
+      async (targetOrgId) => {
+        if (!process.env.STRIPE_PUBLISHABLE_KEY) return undefined;
+        const plan = await this._permissionsService.getPackageOptions(
+          targetOrgId
+        );
+        return Math.max(
+          plan.options.channel || 0,
+          plan.subscription?.totalChannels || 0
+        );
+      }
     );
   }
 
@@ -385,7 +417,8 @@ export class IntegrationsController {
 
     try {
       let getExternalUrl:
-        | { client_id: string; client_secret: string; instanceUrl: string } | undefined;
+        | { client_id: string; client_secret: string; instanceUrl: string }
+        | undefined;
 
       if (isZernioProvider) {
         let zernioApiKey: string | null = null;
@@ -408,7 +441,8 @@ export class IntegrationsController {
           }
         } else {
           // No active profile — use org-level key
-          zernioApiKey = await this._organizationService.getDecryptedZernioApiKey(org.id);
+          zernioApiKey =
+            await this._organizationService.getDecryptedZernioApiKey(org.id);
         }
         if (!zernioApiKey) {
           throw new Error(

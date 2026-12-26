@@ -1,5 +1,8 @@
 export {};
 const mockInternalFetch = jest.fn();
+jest.mock('next/headers', () => ({
+  cookies: async () => ({ get: () => ({ value: 'profile' }) }),
+}));
 jest.mock('@gitroom/helpers/utils/internal.fetch', () => ({
   internalFetch: (...args: any[]) => mockInternalFetch(...args),
 }));
@@ -78,6 +81,40 @@ beforeEach(() => {
           ],
   }));
 });
+it('uses the authenticated preview only for the calendar when ID sharing is blocked', async () => {
+  mockInternalFetch.mockResolvedValueOnce({ json: async () => [] });
+  mockInternalFetch.mockResolvedValueOnce({
+    ok: true,
+    json: async () => [
+      { id: 'post', organizationId: 'org', image: '[]', integration: {} },
+    ],
+  });
+  const tree = await PreviewPage({
+    params: Promise.resolve({ id: 'post' }),
+    searchParams: Promise.resolve({ private: 'true', share: 'true' }),
+  });
+  expect(mockInternalFetch).toHaveBeenCalledWith('/posts/post/preview', {
+    headers: { showprofile: 'profile' },
+  });
+  expect(tree.props.privatePreview).toBe(true);
+  expect(elements(tree).some((node) => node.type === 'copy-link')).toBe(false);
+});
+
+it.each([{}, { private: 'true', token: 'revoked' }])(
+  'does not fall back to calendar access on a denied public link %j',
+  async (searchParams) => {
+    mockInternalFetch.mockResolvedValueOnce({ json: async () => [] });
+    const tree = await PreviewPage({
+      params: Promise.resolve({ id: 'post' }),
+      searchParams: Promise.resolve(searchParams),
+    });
+    expect(tree.props.children).toBe('Post not found');
+    expect(
+      mockInternalFetch.mock.calls.every(([url]) => url.startsWith('/public/'))
+    ).toBe(true);
+  }
+);
+
 it.each([
   [{}, false],
   [{ share: 'true' }, false],
@@ -98,6 +135,9 @@ it.each([
     const review = nodes.find((node) => node.type === 'review-comments');
     expect(review.props.token).toBe((searchParams as any).token);
     if ((searchParams as any).token) {
+      expect(mockInternalFetch).toHaveBeenCalledWith(
+        '/public/posts/post?token=review-token'
+      );
       expect(mockInternalFetch).toHaveBeenCalledWith(
         '/public/posts/post/review?token=review-token'
       );

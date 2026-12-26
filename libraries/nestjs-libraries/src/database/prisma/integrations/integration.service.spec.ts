@@ -284,8 +284,8 @@ describe('IntegrationService', () => {
       const disconnect = jest
         .spyOn(service, 'disconnectChannel')
         .mockResolvedValue(undefined as any);
-      const upsert = jest
-        .spyOn(service, 'createOrUpdateIntegration')
+      const saveTokens = jest
+        .spyOn(service, 'saveRefreshedTokens')
         .mockResolvedValue(undefined as any);
 
       await service.refreshTokens();
@@ -297,7 +297,7 @@ describe('IntegrationService', () => {
         integrations[0],
         'Automatic token refresh failed'
       );
-      expect(upsert).toHaveBeenCalledTimes(1);
+      expect(saveTokens).toHaveBeenCalledTimes(1);
     });
 
     it('cura canal facebook via system user no lote sem desconectar', async () => {
@@ -340,8 +340,8 @@ describe('IntegrationService', () => {
       const disconnect = jest
         .spyOn(service, 'disconnectChannel')
         .mockResolvedValue(undefined as any);
-      const upsert = jest
-        .spyOn(service, 'createOrUpdateIntegration')
+      const saveTokens = jest
+        .spyOn(service, 'saveRefreshedTokens')
         .mockResolvedValue(undefined as any);
 
       await service.refreshTokens();
@@ -351,20 +351,8 @@ describe('IntegrationService', () => {
         provider
       );
       // Curou: persiste o token novo com a expiracao longa e NAO desconecta.
-      expect(upsert).toHaveBeenCalledTimes(1);
-      expect(upsert).toHaveBeenCalledWith(
-        undefined,
-        false,
-        'org-1',
-        'Pagina X',
-        undefined,
-        'social',
-        '755639424460731',
-        'facebook',
-        'EAA-healed',
-        'EAA-healed',
-        SYSTEM_USER_PAGE_TOKEN_TTL
-      );
+      expect(saveTokens).toHaveBeenCalledTimes(1);
+      expect(saveTokens).toHaveBeenCalledWith(fbIntegration, false, healed);
       expect(disconnect).not.toHaveBeenCalled();
     });
 
@@ -394,8 +382,8 @@ describe('IntegrationService', () => {
       const disconnect = jest
         .spyOn(service, 'disconnectChannel')
         .mockResolvedValue(undefined as any);
-      const upsert = jest
-        .spyOn(service, 'createOrUpdateIntegration')
+      const saveTokens = jest
+        .spyOn(service, 'saveRefreshedTokens')
         .mockResolvedValue(undefined as any);
 
       await service.refreshTokens();
@@ -404,7 +392,7 @@ describe('IntegrationService', () => {
       // sintetica); desconectar aqui era o falso positivo que derrubava
       // canal saudavel. A morte real do token e tratada no post-time.
       expect(disconnect).not.toHaveBeenCalled();
-      expect(upsert).not.toHaveBeenCalled();
+      expect(saveTokens).not.toHaveBeenCalled();
     });
 
     it('nao derruba o lote quando o processamento de um canal lanca', async () => {
@@ -444,13 +432,13 @@ describe('IntegrationService', () => {
           accessToken: 'na',
           expiresIn: 100,
         } as any);
-      const upsert = jest
-        .spyOn(service, 'createOrUpdateIntegration')
+      const saveTokens = jest
+        .spyOn(service, 'saveRefreshedTokens')
         .mockResolvedValue(undefined as any);
       jest.spyOn(console, 'error').mockImplementation(() => undefined);
 
       await expect(service.refreshTokens()).resolves.toBeUndefined();
-      expect(upsert).toHaveBeenCalledTimes(1);
+      expect(saveTokens).toHaveBeenCalledTimes(1);
     });
   });
 });

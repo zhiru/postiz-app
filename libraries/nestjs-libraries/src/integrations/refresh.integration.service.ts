@@ -49,23 +49,12 @@ export class RefreshIntegrationService {
       return false as const;
     }
 
-    await this._integrationService.createOrUpdateIntegration(
-      undefined,
+    const saved = await this._integrationService.saveRefreshedTokens(
+      integration,
       !!socialProvider.oneTimeToken,
-      integration.organizationId,
-      integration.name,
-      integration.picture!,
-      'social',
-      integration.internalId,
-      integration.providerIdentifier,
-      refresh.accessToken,
-      refresh.refreshToken,
-      refresh.expiresIn,
-      undefined,
-      integration.inBetweenSteps
+      refresh
     );
-
-    return refresh;
+    return saved ? refresh : false;
   }
 
   public async setBetweenSteps(integration: Integration, cause = '') {

@@ -68,10 +68,8 @@ export class PostsSyncService implements OnApplicationBootstrap {
       this.encryption,
       integration.token
     );
-    integration.refreshToken = decryptIntegrationToken(
-      this.encryption,
-      integration.refreshToken
-    );
+    // RefreshIntegrationService decrypts the refresh token at the provider
+    // boundary and needs its stored value to guard against concurrent rotation.
     const provider = this.providers.getSocialIntegration(
       integration.providerIdentifier
     );

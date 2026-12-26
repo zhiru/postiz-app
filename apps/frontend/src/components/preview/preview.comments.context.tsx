@@ -39,15 +39,13 @@ export interface ActiveThread {
   source: 'mark' | 'card';
 }
 
-const useComments = (previewId: string) => {
+const useComments = (previewId: string, privatePreview: boolean) => {
   const fetch = useFetch();
+  const url = `${privatePreview ? '' : '/public'}/posts/${previewId}/comments`;
   const load = useCallback(async () => {
-    return (await fetch(`/public/posts/${previewId}/comments`)).json();
-  }, [previewId]);
-  return useSWR<{ comments: PreviewComment[] }>(
-    `/public/posts/${previewId}/comments`,
-    load
-  );
+    return (await fetch(url)).json();
+  }, [fetch, url]);
+  return useSWR<{ comments: PreviewComment[] }>(url, load);
 };
 
 interface PreviewCommentsContextInterface {
@@ -71,11 +69,18 @@ const PreviewCommentsContext = createContext<PreviewCommentsContextInterface>(
 
 export const PreviewCommentsProvider: FC<{
   previewId: string;
+  privatePreview?: boolean;
   postIds: string[];
   organizationId: string;
   children: ReactNode;
-}> = ({ previewId, postIds, organizationId, children }) => {
-  const { data, mutate, isLoading } = useComments(previewId);
+}> = ({
+  previewId,
+  privatePreview = false,
+  postIds,
+  organizationId,
+  children,
+}) => {
+  const { data, mutate, isLoading } = useComments(previewId, privatePreview);
   const [pending, setPending] = useState<PendingAnchor | null>(null);
   const [activeThread, setActiveThread] = useState<ActiveThread | null>(null);
   const [hoveredThread, setHoveredThread] = useState<string | null>(null);

@@ -42,6 +42,7 @@ import {
 } from '@gitroom/nestjs-libraries/dtos/comments/add.comment.dto';
 import { NeuralTalkDeliveryService } from '@gitroom/nestjs-libraries/integrations/neuraltalk.delivery.service';
 import { RealIP } from 'nestjs-real-ip';
+import { serializePreview } from './posts.preview';
 
 @ApiTags('Posts')
 @Controller('/posts')
@@ -248,6 +249,26 @@ export class PostsController {
     return this._reviewLinksService.revoke(linkId, org.id);
   }
 
+  @Get('/:id/preview')
+  async getPreview(
+    @GetOrgFromRequest() org: Organization,
+    @GetProfileFromRequest() profile: Profile | null,
+    @Param('id') id: string
+  ) {
+    const posts = await this._postsService.getPostsRecursively(
+      id,
+      true,
+      org.id
+    );
+    if (
+      getOrgRole(org) === 'USER' &&
+      (!profile || posts.some((post) => post.profileId !== profile.id))
+    ) {
+      return [];
+    }
+    return serializePreview(posts);
+  }
+
   @Get('/:id/comments')
   async getComments(
     @GetOrgFromRequest() org: Organization,
@@ -261,7 +282,7 @@ export class PostsController {
     ) {
       throw new HttpException('Post not found', 404);
     }
-    return { comments: await this._postsService.getComments(id) };
+    return { comments: await this._postsService.getComments(id, org.id) };
   }
 
   @Get('/tags')

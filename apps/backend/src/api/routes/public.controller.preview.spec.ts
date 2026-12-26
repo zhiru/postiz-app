@@ -20,6 +20,44 @@ jest.mock(
 import { PublicController } from './public.controller';
 
 describe('Public post preview privacy', () => {
+  it('blocks legacy reads and anonymous writes after a move, but accepts a destination review link', async () => {
+    const posts = {
+      getLegacyPreviewOrganizationId: jest.fn().mockResolvedValue(null),
+      getPostsRecursively: jest.fn().mockResolvedValue([{ id: 'post' }]),
+      getComments: jest.fn(),
+      createPublicComment: jest.fn(),
+    };
+    const reviews = { resolveToken: jest.fn().mockResolvedValue(null) };
+    const controller = new PublicController(
+      null as any,
+      null as any,
+      posts as any,
+      null as any,
+      reviews as any
+    );
+
+    expect(await controller.getPreview('post')).toEqual([]);
+    expect(await controller.getPreview('post', 'revoked')).toEqual([]);
+    expect(await controller.getComments('post')).toEqual({ comments: [] });
+    await expect(
+      controller.createComment('post', { content: 'x' }, 'ip')
+    ).rejects.toMatchObject({ status: 404 });
+    expect(posts.getPostsRecursively).not.toHaveBeenCalled();
+    expect(posts.getComments).not.toHaveBeenCalled();
+    expect(posts.createPublicComment).not.toHaveBeenCalled();
+
+    reviews.resolveToken.mockResolvedValue({ organizationId: 'destination' });
+    expect(await controller.getPreview('post', 'active')).toEqual([
+      { id: 'post' },
+    ]);
+    expect(reviews.resolveToken).toHaveBeenCalledWith('post', 'active');
+    expect(posts.getPostsRecursively).toHaveBeenCalledWith(
+      'post',
+      true,
+      'destination'
+    );
+  });
+
   it('preserves token-based review permissions without exposing link internals', async () => {
     const reviews = {
       resolveToken: jest.fn().mockResolvedValue({
@@ -53,6 +91,7 @@ describe('Public post preview privacy', () => {
   it('omits persisted recipients from every post and keeps integration credentials private', async () => {
     const settings = JSON.stringify({ targets: ['contact:1', 'group:2'] });
     const posts = {
+      getLegacyPreviewOrganizationId: jest.fn().mockResolvedValue('org'),
       getPostsRecursively: jest.fn().mockResolvedValue([
         {
           id: 'post',
@@ -81,6 +120,7 @@ describe('Public post preview privacy', () => {
       null as any
     );
     const result = await controller.getPreview('post');
+    expect(posts.getPostsRecursively).toHaveBeenCalledWith('post', true, 'org');
     expect(result).toEqual([
       {
         id: 'post',
