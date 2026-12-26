@@ -11,6 +11,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import type { PostsService } from '../posts/posts.service';
 import { z } from 'zod';
 import { Prisma, Post } from '../generated/client';
 import { PilotDraft, reviewFields } from '../posts/pilot-reviews.repository';
@@ -37,6 +38,18 @@ import {
   Submission,
   withStagedMedia,
 } from './studio-instagram.media';
+
+// The panel and the connector must validate the same payload before a future slot is claimed.
+export async function validateSubmission(postsService: PostsService, organizationId: string, b: Submission) {
+      const checks = await postsService.validatePosts(organizationId, [{
+        integration: {id:b.channel.id},
+        settings: {...b.settings, __type:'instagram'},
+        value: [{content:b.content, image:b.images.map(m=>({path:m.path,thumbnail:m.thumbnail||undefined}))}],
+      }]);
+      const item=checks[0];
+      if(checks.length !== 1 || !item.valid || item.emptyContent || item.tooLong || item.errors!==true)
+        throw new BadRequestException(item?.settingsError || (typeof item?.errors==='string' ? item.errors : 'Revise o conteúdo no editor.'));
+}
 
 export const deliveriesEnabled = () =>
   process.env.MALI_INSTAGRAM_DELIVERY === 'true' &&
@@ -486,6 +499,7 @@ export class StudioInstagramService implements OnModuleInit, OnModuleDestroy {
     by: { group: string } | { id: string },
     action: 'draft' | 'delete' | 'schedule' | 'update',
     when?: string,
+    expectedRevision?: Date,
   ) {
     if (!deliveriesEnabled()) return null;
     if ((action === 'delete') !== 'group' in by) throw checkEditor();
@@ -499,6 +513,7 @@ export class StudioInstagramService implements OnModuleInit, OnModuleDestroy {
       },
     });
     if (!row) throw new NotFoundException();
+    if (expectedRevision && +row.updatedAt !== +expectedRevision) throw changed();
     if (!row.publishClaim?.startsWith('ig1:')) {
       if (action === 'schedule' || row.state === 'QUEUE') throw checkEditor();
       return null;

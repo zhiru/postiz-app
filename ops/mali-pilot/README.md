@@ -215,6 +215,28 @@ Instagram signing secret. Mount read-only inputs. The API uses the read
 socket. Only the restricted worker uses the delivery socket. The publisher
 for feed and Stories remains separate. Existing paused flows stay paused.
 
+The connector adds a second socket to the channel reader for scoped Instagram
+operations. Prepare a separate private `mcp-providers` directory owned by the
+service user (mode 0700). Mount it read-only in the API. Only the media service
+may write there. Install the compiled API in `release/api` and the reviewed
+scripts in `release/studio`. Include `studio-outlet.cjs`, `studio-social.cjs`
+and `studio-web.cjs`. Keep the media service off the data network, with no
+database credentials, channel registry, uploads, TCP listeners or public ports.
+Its Unix socket and the channel MCP socket both answer `GET /ready` with 204.
+The existing read and delivery sockets still answer 200. Keep the five
+`MALI_MCP_*` action flags in the overlay off. Check the actual service
+configuration and the authenticated tool list before accepting a release.
+
+Run the fixture from the repository root, with the compiled backend, generated
+Prisma client, FFmpeg, ffprobe and an isolated test database. Use the project's
+[database safety checks](../../docs/policies/test-database-safety.md).
+The fixture requires a disposable localhost PostgreSQL database ending in
+`_test` with the current schema. It inserts synthetic rows. Keep the processes
+off external networks, use an isolated temporary directory and inject
+`DATABASE_URL` only for that fixture. Run `MALI_FIXTURE_ONLY=true node ops/mali-pilot/verify-mcp.cjs`
+and `node --test ops/mali-pilot/*.spec.cjs`. The tests bind loopback and Unix
+sockets, simulate upstream responses and do not require a provider key.
+
 For OAuth clients migrated from another installation, set
 `MALI_MCP_LEGACY_ORIGIN` on the reader to that trusted HTTPS origin, without
 a path. Keep revocation checks active there while imported grants depend on

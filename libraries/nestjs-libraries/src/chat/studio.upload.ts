@@ -1,6 +1,20 @@
 import { createTool } from '@mastra/core/tools';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
+import {
+  mkdtemp,
+  readFile,
+  rmdir,
+  stat,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
+import { join } from 'node:path';
+import sharp from 'sharp';
+import { FfmpegService } from '../media/ffmpeg.service';
+import { key, studioTool } from './studio.scope';
+import type { StudioProviders } from './studio.providers';
+import { UPLOAD_WIDGET_URI } from './ui/upload.widget';
 import { Request, Response } from 'express';
 import multer from 'multer';
 import z from 'zod';
@@ -207,7 +221,7 @@ async function activeTransfer(
   db: PrismaService,
   oauth: OAuthService,
   record: Claim,
-  state: Transfer,
+  state: Transfer | Session,
 ) {
   const { grantId, grantVersion, userId } = state;
   if (!grantId || !grantVersion || state.expires <= Date.now())
@@ -239,8 +253,27 @@ async function storeFile(
   record: Claim,
   file: Express.Multer.File,
   oauth?: OAuthService,
+  aiGenerated = false,
 ) {
   const state: Transfer = JSON.parse(record.result!);
+  const session: Session | undefined = record.id.startsWith('mw_')
+    ? JSON.parse(record.result!)
+    : undefined;
+  if (session) {
+    if (session.files.length >= 20) throw Error('Upload session full');
+    state.filename = manifest.shape.filename.parse(file.originalname);
+    const info = await detectUploadType(file);
+    if (info?.mime === 'video/quicktime') {
+      if (file.size > 100 * 1024 * 1024) throw Error('Invalid size');
+      const buffer = await compatibleVideo(file.path);
+      file = { ...file, buffer, size: buffer.length, mimetype: 'video/mp4' };
+    }
+    state.mimeType = manifest.shape.mimeType.parse(
+      (await detectUploadType(file))?.mime,
+    );
+    if (file.size > getMaxSize(state.mimeType)) throw Error('Too large');
+    state.sizeBytes = file.size;
+  }
   if (
     file.size !== state.sizeBytes ||
     (await detectUploadType(file))?.mime !== state.mimeType
@@ -249,7 +282,14 @@ async function storeFile(
   const sum = createHash('sha256');
   if (file.buffer) sum.update(file.buffer);
   else for await (const part of createReadStream(file.path)) sum.update(part);
-  if (sum.digest('hex') !== state.sha256.toLowerCase())
+  const fingerprint = sum.digest('hex');
+  if (
+    session?.files.some(
+      (f) => 'fingerprint' in f && f.fingerprint === fingerprint,
+    )
+  )
+    throw Error('Repeated media');
+  if (!session && fingerprint !== state.sha256.toLowerCase())
     throw Error('Wrong digest');
   const { organizationId, profileId } = record;
   if (oauth) await activeTransfer(db, oauth, record, state);
@@ -259,7 +299,11 @@ async function storeFile(
   const storage = new LocalStorage(process.env.UPLOAD_DIRECTORY);
   const uploaded = await storage.uploadFile(file);
   const saved = { id: randomUUID(), path: String(uploaded.path) };
-  const result = JSON.stringify({ ...state, ticket: null, saved });
+  const result = JSON.stringify(
+    session
+      ? { ...session, files: [...session.files, { ...saved, fingerprint }] }
+      : { ...state, ticket: null, saved },
+  );
   // The compare-and-swap also protects a repeated, overlapping multipart POST.
   try {
     await db.$transaction(async (tx) => {
@@ -301,6 +345,7 @@ async function storeFile(
           organizationId,
           profileId,
           originalPath: saved.path,
+          aiGenerated,
           originalName: state.filename,
           name: uploaded.filename,
           fileSize: file.size,
@@ -335,11 +380,12 @@ export function receiveStudioMedia(db: PrismaService, oauth: OAuthService) {
     res.setHeader('Cache-Control', 'no-store');
     try {
       const id = req.path.slice(1);
+      const session = sessionId.safeParse(id).success;
       const ticket = req.get('x-postiz-upload-ticket');
       if (
         req.method !== 'POST' ||
         !ticket ||
-        !ticketId.safeParse(id).success ||
+        (!session && !ticketId.safeParse(id).success) ||
         !/^[a-f0-9]{64}$/.test(ticket)
       )
         throw Error('Invalid ticket');
@@ -353,12 +399,18 @@ export function receiveStudioMedia(db: PrismaService, oauth: OAuthService) {
         state.ticket !== digest(ticket)
       )
         throw Error('Expired ticket');
+      if (session) {
+        if ((JSON.parse(record.result!) as Session).files.length >= 20)
+          throw Error('Limit');
+        await activeTransfer(db, oauth, record, state);
+      }
       const read = multer({
+        defParamCharset: 'utf8',
         dest: uploadTempDir(),
         limits: {
           files: 1,
           fields: 0,
-          fileSize: state.sizeBytes,
+          fileSize: session ? 100 * 1024 * 1024 : state.sizeBytes,
           parts: 2,
         },
       }).single('file');
@@ -407,8 +459,310 @@ function mediaScope(profileId?: string) {
   };
 }
 
-export function studioUploads(db: PrismaService) {
+const sessionId = z.string().regex(/^mw_[a-f0-9]{64}$/);
+type Saved = { id: string; path: string };
+type Session = Pick<
+  Transfer,
+  'userId' | 'grantId' | 'grantVersion' | 'ticket' | 'expires'
+> & { files: Saved[] };
+
+async function openSession(
+  db: PrismaService,
+  profileId?: string,
+  widget = false,
+) {
+  const { organizationId, userId, grantId, grantVersion } = identity();
+  await allowed(db, organizationId, userId, profileId ?? null);
+  const id = 'mw_' + randomBytes(32).toString('hex');
+  const ticket = widget ? undefined : randomBytes(32).toString('hex');
+  const verifier = ticket
+    ? digest(ticket)
+    : getAuth<{ studioWidgetVerifier?: string }>()?.studioWidgetVerifier;
+  if (!verifier || !/^[0-9a-f]{64}$/.test(verifier))
+    throw Error('Missing session verifier');
+  const state: Session = {
+    userId,
+    grantId,
+    grantVersion,
+    ticket: verifier,
+    expires: Date.now() + 600000,
+    files: [],
+  };
+  await db.postOperation.create({
+    data: {
+      id,
+      organizationId,
+      profileId: profileId ?? null,
+      requestHash: hash([userId, grantId, id]),
+      result: JSON.stringify(state),
+    },
+  });
   return {
+    sessionId: id,
+    expiresAt: new Date(state.expires).toISOString(),
+    ...(ticket ? { uploadHeaders: { 'X-Postiz-Upload-Ticket': ticket } } : {}),
+    uploadUrl: new URL('/api/studio-transfer/' + id, process.env.FRONTEND_URL)
+      .href,
+    mediaPageUrl: new URL('/media', process.env.FRONTEND_URL).href,
+  };
+}
+
+async function sessionFiles(db: PrismaService, id: string) {
+  const { organizationId, userId, grantId, grantVersion } = identity();
+  const row = await db.postOperation.findFirstOrThrow({
+    where: { id, organizationId, requestHash: hash([userId, grantId, id]) },
+  });
+  const state: Session = JSON.parse(row.result!);
+  if (state.userId !== userId || state.grantVersion !== grantVersion)
+    throw Error('Different authorization');
+  await allowed(db, organizationId, userId, row.profileId);
+  const media = await db.media.findMany({
+    where: {
+      ...mediaScope(row.profileId ?? undefined),
+      id: { in: state.files.map((x) => x.id) },
+    },
+    select: { id: true, path: true, status: true },
+  });
+  return {
+    media: state.files.flatMap((m) =>
+      media.filter((f) => f.id === m.id && f.path === m.path),
+    ),
+  };
+}
+
+const ffmpeg = new FfmpegService();
+let converting = false;
+async function compatibleVideo(source: Buffer | string) {
+  if (converting) throw Error('Video converter busy');
+  converting = true;
+  try {
+    const folder = await mkdtemp(join(uploadTempDir(), 'studio-'));
+    // Multer already wrote the multipart file into the bounded temp area.
+    // Reuse that path and let the multipart handler remove it after the CAS.
+    const input =
+        typeof source === 'string' ? source : join(folder, 'source.mov'),
+      output = join(folder, 'ready.mp4');
+    try {
+      if (Buffer.isBuffer(source))
+        await writeFile(input, source, { flag: 'wx', mode: 0o600 });
+      const probe = await ffmpeg.probe(input);
+      if (
+        !probe.duration ||
+        probe.duration > 900 ||
+        !probe.width ||
+        !probe.height ||
+        probe.width * probe.height > 3840 * 2160
+      )
+        throw Error('Unsupported video');
+      await ffmpeg.transcode(input, output, probe);
+      if ((await stat(output)).size > 100 * 1024 * 1024)
+        throw Error('Video too large');
+      return await readFile(output);
+    } finally {
+      if (Buffer.isBuffer(source)) await unlink(input).catch(() => {});
+      await unlink(output).catch(() => {});
+      await rmdir(folder).catch(() => {});
+    }
+  } finally {
+    converting = false;
+  }
+}
+
+async function prepareBuffer(
+  bytes: Buffer,
+  adjust: boolean,
+  expected?: 'image' | 'video',
+  aspectRatio?: string,
+) {
+  const file = { buffer: bytes } as Express.Multer.File;
+  const detected = await detectUploadType(file);
+  if (
+    !detected ||
+    bytes.length > getMaxSize(detected.mime) ||
+    bytes.length > 100 * 1024 * 1024 ||
+    (expected && !detected.mime.startsWith(expected + '/'))
+  )
+    throw Error('Invalid media');
+  if (
+    detected.mime === 'video/quicktime' ||
+    (adjust && detected.mime === 'video/mp4')
+  )
+    bytes = await compatibleVideo(bytes);
+  else if (
+    adjust &&
+    ['image/jpeg', 'image/png', 'image/webp'].includes(detected.mime)
+  )
+    bytes = await sharp(bytes, { limitInputPixels: 40000000 })
+      .rotate()
+      .resize({
+        width: 2160,
+        height: 2160,
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .jpeg({ quality: 92 })
+      .toBuffer();
+  if (aspectRatio && expected === 'image') {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(detected.mime))
+      throw Error('Unsupported image');
+    const original = sharp(bytes, { limitInputPixels: 40000000 });
+    const { width, height } = await original.metadata();
+    const [w, h] = aspectRatio.split(':').map(Number);
+    const scale = Math.floor(Math.min(width / w, height / h));
+    if (!Number.isSafeInteger(scale) || scale < 1)
+      throw Error('Invalid dimensions');
+    if (width * h !== height * w)
+      bytes = await original
+        .extract({
+          left: Math.floor((width - scale * w) / 2),
+          top: Math.floor((height - scale * h) / 2),
+          width: scale * w,
+          height: scale * h,
+        })
+        .toBuffer();
+  }
+  const output = await detectUploadType({
+    buffer: bytes,
+  } as Express.Multer.File);
+  if (!output) throw Error('Invalid media');
+  return {
+    buffer: bytes,
+    size: bytes.length,
+    mimetype: manifest.shape.mimeType.parse(output.mime),
+    ext: output.ext,
+  };
+}
+
+// Inline, URL and generated media share ownership, validation and replay
+// checks with the original two-step uploader.
+export async function importStudioMedia(
+  db: PrismaService,
+  bytes: Buffer,
+  args: {
+    profileId?: string;
+    filename?: string;
+    adjust?: boolean;
+    generatedKind?: 'image' | 'video';
+    aspectRatio?: string;
+    idempotencyKey?: string;
+  },
+) {
+  const f = await prepareBuffer(
+    bytes,
+    !!args.adjust,
+    args.generatedKind,
+    args.aspectRatio,
+  );
+  const filename = args.filename || 'media.' + f.ext;
+  const { record, ticket } = await reserve(
+    db,
+    manifest.parse({
+      profileId: args.profileId,
+      filename,
+      sizeBytes: f.size,
+      mimeType: f.mimetype,
+      sha256: digest(f.buffer),
+      idempotencyKey: args.idempotencyKey || randomUUID(),
+    }),
+  );
+  if (!ticket) {
+    const saved = await status(db, record);
+    if (!('path' in saved) || !saved.path || !saved.id)
+      throw Error('Unconfirmed transfer');
+    return saved;
+  }
+  return storeFile(
+    db,
+    record,
+    {
+      buffer: f.buffer,
+      size: f.size,
+      mimetype: f.mimetype,
+      originalname: filename,
+    } as Express.Multer.File,
+    undefined,
+    !!args.generatedKind,
+  );
+}
+
+function studioFileTools(db: PrismaService, provider: StudioProviders) {
+  const link = z.strictObject({ profileId: key.optional() });
+  return {
+    uploadFileTool: studioTool(
+      'uploadFileTool',
+      'Importe um arquivo por nome e base64, até 4,5 MiB. Para arquivos maiores use uploadLinkTool.',
+      link.extend({
+        fileReference: z.strictObject({
+          name: manifest.shape.filename,
+          base64: inline.shape.base64,
+        }),
+        adjust: z.boolean().default(false),
+      }),
+      'local',
+      async ({ profileId, fileReference, adjust }) => {
+        const bytes = Buffer.from(fileReference.base64, 'base64');
+        if (bytes.toString('base64') !== fileReference.base64)
+          throw Error('Invalid encoding');
+        await allowed(
+          db,
+          identity().organizationId,
+          identity().userId,
+          profileId ?? null,
+        );
+        return importStudioMedia(db, bytes, {
+          profileId,
+          filename: fileReference.name,
+          adjust,
+        });
+      },
+    ),
+    uploadFromUrlTool: studioTool(
+      'uploadFromUrlTool',
+      'Importe imagem ou vídeo de uma URL HTTPS pública. Não use endereços de intranet ou com credenciais.',
+      link.extend({
+        url: z.url({ protocol: /^https$/ }).max(2048),
+        adjust: z.boolean().default(false),
+      }),
+      'external',
+      async ({ profileId, url, adjust }) => {
+        await allowed(
+          db,
+          identity().organizationId,
+          identity().userId,
+          profileId ?? null,
+        );
+        const bytes = await provider.call('download', { url });
+        return importStudioMedia(db, bytes, { profileId, adjust });
+      },
+    ),
+    uploadLinkTool: studioTool(
+      'uploadLinkTool',
+      'Obtenha uploadUrl e uploadHeaders privados por 10 minutos. Envie até 20 arquivos em POSTs multipart sequenciais, campo file. Não publique o link ou o cabeçalho.',
+      link,
+      'local',
+      ({ profileId }) => openSession(db, profileId),
+    ),
+    uploadWidgetTool: studioTool(
+      'uploadWidgetTool',
+      'Abra o seletor de arquivos no ChatGPT. Não exponha os dados da sessão.',
+      link,
+      'local',
+      ({ profileId }) => openSession(db, profileId, true),
+      UPLOAD_WIDGET_URI,
+    ),
+    uploadWidgetStatusTool: studioTool(
+      'uploadWidgetStatusTool',
+      'Liste as mídias recebidas na sua sessão de upload.',
+      z.strictObject({ sessionId }),
+      'read',
+      ({ sessionId }) => sessionFiles(db, sessionId),
+    ),
+  };
+}
+
+export function studioUploads(db: PrismaService, provider: StudioProviders) {
+  return {
+    ...studioFileTools(db, provider),
     mediaListTool: createTool({
       id: 'mediaListTool',
       mcp: read,

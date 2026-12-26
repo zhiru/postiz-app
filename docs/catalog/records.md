@@ -5,6 +5,7 @@
 | [Migração do Mali Posts](../plans/PLAN-migration.md) | Plano em andamento. Leia as pendências antes de afirmar que um serviço foi substituído. |
 | [Organização da documentação](../activities/ACTIVITY-20261226-documentation.md) | Registro do trabalho de documentação, separado do estado do serviço. |
 | [Entrega dos canais e do ChatGPT](../activities/ACTIVITY-20261226-channels.md) | Revisões conferidas, provas e limites desta etapa. |
+| [Migração das 25 ferramentas](../activities/ACTIVITY-20261226-chatgpt-tools.md) | Catálogo de 43 ferramentas, bloqueios do conector e alcance das provas. |
 | [Falha de leitura pelo conector](../investigation/INVESTIGATION-20261226-mcp.md) | Reprodução da incompatibilidade do protocolo e teste de regressão. |
 | [Migração da interface](../ui-migration-log.md) | Registro e justificativas das mudanças na base visual. |
 | [Sincronização original](../upstream-sync.md) | Contexto sobre a divergência entre PostQueen e Postiz. Siga o [guia da Mali](../development/GUIDE-upstream.md) para avaliar uma atualização. |

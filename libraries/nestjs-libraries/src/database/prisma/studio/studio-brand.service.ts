@@ -28,6 +28,7 @@ export function extractPassages(s: string) {
 export function rankedPassages(
   query: string,
   docs: { filename: string; localText: string | null }[],
+  limit = 5,
 ) {
   const keys = [...new Set(normalize(query).match(/[\p{L}\d]{3,}/gu) || [])];
   return docs
@@ -42,7 +43,7 @@ export function rankedPassages(
     )
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score)
-    .slice(0, 5);
+    .slice(0, limit);
 }
 @Injectable()
 export class StudioBrandService {

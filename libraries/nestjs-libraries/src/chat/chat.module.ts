@@ -1,4 +1,5 @@
 import { Global, Module } from '@nestjs/common';
+import { StudioProviders } from './studio.providers';
 import { LoadToolsService } from '@gitroom/nestjs-libraries/chat/load.tools.service';
 import { MastraService } from '@gitroom/nestjs-libraries/chat/mastra.service';
 import { CopilotCreditsService } from '@gitroom/nestjs-libraries/chat/copilot.credits.service';
@@ -8,6 +9,7 @@ import { McpAllowance } from '@gitroom/nestjs-libraries/throttler/throttler.prov
 @Global()
 @Module({
   providers: [
+    StudioProviders,
     MastraService,
     LoadToolsService,
     CopilotCreditsService,

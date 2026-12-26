@@ -13,7 +13,17 @@ services:
     environment:
       <<: *live
       MALI_STUDIO_MCP: "true"
+      MALI_MCP_SCHEDULE: "false"
+      MALI_MCP_ACTIVATE: "false"
+      MALI_MCP_REMOTE_DELETE: "false"
+      MALI_MCP_LOCAL_DELETE: "false"
+      MALI_MCP_PAID_TOOLS: "false"
     volumes:
+      - type: bind
+        source: ./private/mcp-providers
+        target: /run/mcp-providers
+        read_only: true
+        bind: { create_host_path: false }
       - type: bind
         source: ./private/channels/read
         target: /run/channel-access
@@ -41,6 +51,9 @@ services:
         read_only: true
         bind: { create_host_path: false }
   channels:
+    environment:
+      MALI_STUDIO_MCP: "true"
+      MALI_MCP_REMOTE_DELETE: "false"
     container_name: ${COMPOSE_PROJECT_NAME}-channels
     labels:
       mali.session: ${COMPOSE_PROJECT_NAME}
@@ -99,12 +112,72 @@ services:
         - node
         - -e
         - |
+          require('node:http').get({ socketPath: '/run/read/mcp.sock', path: '/ready' }, (r) => {
+            if (r.statusCode !== 204) process.exit(1);
+            r.resume();
+          }).on('error', () => process.exit(1));
           for (const name of ['read', 'deliver']) {
             require('node:http').get({ socketPath: '/run/' + name + '/relay.sock', path: '/ready' }, (r) => {
               if (r.statusCode !== 200) process.exit(1);
               r.resume();
             }).on('error', () => process.exit(1));
           }
+      start_period: 5s
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  # No shared channel sockets, provider keys, account vault or database here.
+  mcp-providers:
+    container_name: ${COMPOSE_PROJECT_NAME}-mcp-providers
+    labels:
+      mali.session: ${COMPOSE_PROJECT_NAME}
+      mali.task: mcp-providers
+    image: ghcr.io/gkhankinay/postqueen-app@sha256:9fce4a71f6df569db1982436baeb256ddfab073e831f4886e77ce71559762bba
+    user: "1000:1000"
+    entrypoint: ["node", "/app/ops/mali-pilot/studio-web.cjs"]
+    command: []
+    working_dir: /app
+    init: true
+    read_only: true
+    restart: unless-stopped
+    networks: [readout]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 60
+    cpus: 0.5
+    mem_limit: 512m
+    memswap_limit: 512m
+    ulimits: { core: 0 }
+    logging:
+      driver: local
+      options: { max-size: 2m, max-file: "2" }
+    environment:
+      MALI_MCP_PAID_TOOLS: "false"
+    volumes:
+      - type: bind
+        source: ./release/studio
+        target: /app/ops/mali-pilot
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./release/api
+        target: /app/apps/backend/dist
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./private/mcp-providers
+        target: /run/mcp-providers
+        bind: { create_host_path: false }
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - |
+          require('node:http').get({ socketPath: '/run/mcp-providers/relay.sock', path: '/ready' }, (r) => {
+            if (r.statusCode !== 204) process.exit(1);
+            r.resume();
+          }).on('error', () => process.exit(1));
       start_period: 5s
       interval: 30s
       timeout: 5s

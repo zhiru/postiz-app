@@ -24,7 +24,7 @@ import { studioActor, WorkspacePublicationPolicy } from './studio.actor';
 import { WorkspaceBrandInterceptor } from '@gitroom/nestjs-libraries/services/auth/profile-access/profile-access.guard';
 import { CheckPolicies } from '@gitroom/backend/services/auth/permissions/permissions.ability';
 import { AuthorizationActions, Sections } from '@gitroom/backend/services/auth/permissions/permission.exception.class';
-import { StudioInstagramService } from '@gitroom/nestjs-libraries/database/prisma/studio/studio-instagram.service';
+import { StudioInstagramService, validateSubmission } from '@gitroom/nestjs-libraries/database/prisma/studio/studio-instagram.service';
 import { PostsService } from '@gitroom/nestjs-libraries/database/prisma/posts/posts.service';
 import {
   StudioRepository,
@@ -122,16 +122,7 @@ export class StudioController {
   @UseInterceptors(WorkspaceBrandInterceptor)
   @CheckPolicies([AuthorizationActions.Create, Sections.POSTS_PER_MONTH])
   instagramSchedule(@Actor() s: ActorScope, @Body() input: unknown) {
-    return this.instagram.schedule(s, input, async b => {
-      const checks = await this.postsService.validatePosts(s.organizationId, [{
-        integration: {id:b.channel.id},
-        settings: {...b.settings, __type:'instagram'},
-        value: [{content:b.content, image:b.images.map(m=>({path:m.path,thumbnail:m.thumbnail||undefined}))}],
-      }]);
-      const item=checks[0];
-      if(checks.length !== 1 || !item.valid || item.emptyContent || item.tooLong || item.errors!==true)
-        throw new BadRequestException(item?.settingsError || (typeof item?.errors==='string' ? item.errors : 'Revise o conteúdo no editor.'));
-    });
+    return this.instagram.schedule(s, input, b => validateSubmission(this.postsService, s.organizationId, b));
   }
   @Get('/stories')
   @ProfileManage()

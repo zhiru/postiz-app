@@ -183,6 +183,17 @@ async function run() {
   );
   assert.equal(checks, 2);
   console.log('PKCE, single use and legacy revocations OK');
+  const extra = require('./verify-studio-tools.cjs');
+  const services = await extra.init({
+    db,
+    n,
+    load,
+    out,
+    oid,
+    b,
+    ca,
+    overrides,
+  });
   const host = {
     get: (t) => overrides[t.name] || {},
     use: (...args) => app.use(...args),
@@ -241,8 +252,8 @@ async function run() {
     );
     assert.equal(consent.status, 303);
     assert.ok(consent.headers.get('location').includes('ir=oauth&'));
-    const call = async (method, params = {}, status = 200) => {
-      const reply = await realFetch(root + path, {
+    const call = async (method, params = {}, status = 200, endpoint = path) => {
+      const reply = await realFetch(root + endpoint, {
         method: 'POST',
         headers: {
           authorization: 'Bearer ' + token,
@@ -283,10 +294,69 @@ async function run() {
       capabilities: {},
       clientInfo: { name: 'fixture', version: '1.0' },
     });
-    const names = (await call('tools/list')).tools.map((x) => x.name);
+    const discovered = (await call('tools/list')).tools;
+    const names = discovered.map((x) => x.name);
+    const descriptor = (name) => discovered.find((t) => t.name === name);
+    assert.equal(
+      descriptor('deletePostTool').annotations.destructiveHint,
+      true,
+    );
+    assert.equal(descriptor('webSearchTool').annotations.openWorldHint, true);
+    assert.equal(
+      descriptor('uploadWidgetTool')._meta?.ui?.resourceUri,
+      'ui://postqueen/upload',
+    );
+    assert.equal(
+      descriptor('knowledgeBaseQuery').annotations.readOnlyHint,
+      true,
+    );
     console.log('Tools', names);
-    assert.ok(names.includes('integrationList'));
-    assert(!names.includes('deletePostTool'));
+    const expected = [
+      'analyticsPostTool',
+      'analyticsPostsTool',
+      'analyticsSummaryTool',
+      'bulkUpdatePostsTool',
+      'changePostDateTool',
+      'changePostStatusTool',
+      'completeMediaUpload',
+      'createCommentAutomationTool',
+      'deletePostTool',
+      'deleteRemotePostTool',
+      'extractUrlsTool',
+      'generateImageTool',
+      'generateVideoOptions',
+      'generateVideoTool',
+      'getPostExecutionTool',
+      'getPostTool',
+      'getRemoteDeletionTool',
+      'groupList',
+      'integrationAnalyticsTool',
+      'integrationList',
+      'integrationSchedulePostTool',
+      'integrationSchema',
+      'knowledgeBaseQuery',
+      'listCommentAutomationsTool',
+      'mediaListTool',
+      'mediaStatusTool',
+      'postAnalyticsTool',
+      'postSettingsTool',
+      'postsListTool',
+      'prepareMediaUpload',
+      'setCommentAutomationStatusTool',
+      'triggerTool',
+      'updatePostTool',
+      'uploadFileTool',
+      'uploadFromUrlTool',
+      'uploadLinkTool',
+      'uploadMediaTool',
+      'uploadWidgetStatusTool',
+      'uploadWidgetTool',
+      'validatePostTool',
+      'videoFunctionTool',
+      'videoStatusTool',
+      'webSearchTool',
+    ];
+    assert.deepEqual(names.slice().sort(), expected);
     assert.equal((await use('integrationList')).output.length, 1);
     assert.equal(
       (await use('integrationList', { group: otherb.id })).output.length,
@@ -299,11 +369,16 @@ async function run() {
     );
     // The current ChatGPT client sends per-request metadata instead of
     // relying on the older initialize handshake. The SDK checks both headers.
-    const modern = async (method, name) => {
+    const modern = async (
+      method,
+      name,
+      tool = 'integrationList',
+      args = { group: b.id },
+    ) => {
       const version = '2026-07-28';
       const params = {
-        name: 'integrationList',
-        arguments: { group: b.id },
+        name: tool,
+        arguments: args,
         _meta: {
           'io.modelcontextprotocol/protocolVersion': version,
           'io.modelcontextprotocol/clientCapabilities': {},
@@ -344,6 +419,24 @@ async function run() {
     const readModern = await modern('tools/call', 'integrationList');
     assert.equal(readModern.code, 200, readModern.error?.message);
     assert.equal(readModern.result.structuredContent.output[0].id, ca.id);
+    const modernQuery = await modern(
+      'tools/call',
+      'knowledgeBaseQuery',
+      'knowledgeBaseQuery',
+      { profileId: b.id, query: 'Test' },
+    );
+    assert.deepEqual(modernQuery.result.structuredContent.results, []);
+    const modernWidget = (
+      await modern('tools/call', 'uploadWidgetTool', 'uploadWidgetTool', {
+        profileId: b.id,
+      })
+    ).result;
+    assert.match(
+      modernWidget._meta.uploadHeaders['X-Postiz-Upload-Ticket'],
+      /^[a-f0-9]{64}$/,
+    );
+    assert(!JSON.stringify(modernWidget.content).includes('uploadHeaders'));
+    assert(!modernWidget.structuredContent.uploadHeaders);
     assert.equal((await modern('tools/list', 'integrationList')).code, 400);
     assert.equal((await modern('tools/call', 'groupList')).code, 400);
     const item = {
@@ -604,13 +697,14 @@ async function run() {
       sha256: crypto.createHash('sha256').update(file).digest('hex'),
     });
     assert(pending.uploadHeaders);
+    let expectedMedia = 2;
     const deniedTransfer = async () => {
       assert.equal((await push(pending.uploadHeaders, pending)).status, 400);
       assert.equal(
         await db.media.count({
           where: { organizationId: oid, profileId: b.id },
         }),
-        2,
+        expectedMedia,
       );
     };
     await db.profileMember.update({
@@ -633,16 +727,37 @@ async function run() {
       where: { id: uo.id },
       data: { disabled: false },
     });
+    const widget = await extra.verify({
+      db,
+      oid,
+      b,
+      otherb,
+      ca,
+      cb,
+      call,
+      use,
+      root,
+      realFetch,
+      push,
+      history,
+      id: saved[0].postId,
+      services,
+    });
+    expectedMedia = await db.media.count({
+      where: { organizationId: oid, profileId: b.id },
+    });
     await db.oAuthAuthorization.update({
       where: { id: grant.id },
       data: { revokedAt: new Date() },
     });
     await call('tools/list', {}, 401);
     await deniedTransfer();
+    assert.equal((await push(widget.uploadHeaders, widget)).status, 400);
     console.log(
       'OK HTTP discovery, MCP initialize, tools, read, draft retry, forbidden send, brand, tenant, role, revocation',
     );
   } finally {
+    services.close();
     global.fetch = realFetch;
     http.Server.prototype.listen = listen;
     gateway?.closeAllConnections();

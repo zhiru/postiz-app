@@ -126,7 +126,10 @@ describe('MCP tool lists', () => {
     assert.doesNotMatch(startMcp, /agents:/);
     const studio = readFileSync(fileURLToPath(new URL('./studio.tools.ts', import.meta.url)), 'utf8');
     assert.doesNotMatch(studio, /ask_postqueen|askAgentTool|\.\.\.available/);
-    assert.match(studio, /\.\.\.studioUploads\(db\)/);
+    assert.match(studio, /\.\.\.studioUploads\(db,\s*services\.providers\)/);
+    for (const group of ['studioChannels', 'studioCreation', 'studioCalendar', 'studioPatches']) {
+      assert.ok(studio.replace(/\s+/g, '').includes('...' + group + '(db'), group);
+    }
     assert.match(
       startMcp,
       /const serverConfig = \{\s*name: 'PostQueen MCP',\s*version: '1\.0\.0',\s*tools: \{ \.\.\.tools, ask_postqueen: askAgentTool\('postqueen', agent\) \},\s*appResources,\s*\};/,
@@ -138,14 +141,21 @@ describe('MCP tool lists', () => {
     assert.match(startMcp, /sseServer = new MCPServer\(serverConfig\)/);
     // /mcp and /mcp/:id
     assert.equal(startMcp.match(/await server\.startHTTP\(/g)?.length, 2);
+    // Both directories share the scoped registry. The only Studio resource
+    // is its upload widget. Claude must keep its extra filtering.
+    const registry = startMcp.slice(startMcp.indexOf('const oauthTools = '), startMcp.indexOf('const studioApi = '));
+    assert.match(registry, /^const oauthTools = studio \? studioTools\(studio, tools, \{[\s\S]*?\}\) : tools;\s*$/);
+    assert.doesNotMatch(registry, /askAgentTool|ask_postqueen|serverConfig/);
+    assert.match(startMcp, /const oauthWidgets: AppResources = studio \? \{\s*\[UPLOAD_WIDGET_URI\]: \{[^]*?html: uploadWidgetHtml\(studioApi, true\)/);
     assert.match(
       startMcp,
-      /const oauthServer = new MCPServer\(\{[^}]*protocolVersion: '2026-07-28',\s*tools: studio \? studioTools\(studio, tools\) : tools,\s*appResources: studio \? undefined : appResources,\s*\}\);/,
+      /const oauthServer = new MCPServer\(\{[^}]*protocolVersion: '2026-07-28',\s*tools: oauthTools,\s*appResources: oauthWidgets,\s*\}\);/,
     );
     assert.match(
       startMcp,
-      /const claudeOauthServer = new MCPServer\(\{[^}]*tools: claudeTools,\s*appResources: claudeAppResources,\s*\}\);/,
+      /const claudeOauthServer = new MCPServer\(\{[^}]*tools: Object.fromEntries\(\s*Object.entries\(oauthTools\).filter\(\(\[name\]\) => !claudeHiddenTools.includes\(name\)\)\s*\) as typeof tools,\s*appResources: studio \? oauthWidgets : claudeAppResources,\s*\}\);/,
     );
+    assert.match(startMcp, /await mcpServer\.startHTTP\(/);
   });
 });
 

@@ -384,6 +384,11 @@ if (require.main === module) {
             numeric(a.inboxId),
         );
     }
+    if (process.env.MALI_STUDIO_MCP === 'true') {
+      const { listen } = require('./studio-outlet.cjs');
+      const { social } = require('./studio-social.cjs');
+      listen('/run/read/mcp.sock', social(accounts, graph));
+    }
     for (const deliver of [false, true]) {
       const path = '/run/' + (deliver ? 'deliver' : 'read') + '/relay.sock';
       const previous = fs.lstatSync(path, { throwIfNoEntry: false });

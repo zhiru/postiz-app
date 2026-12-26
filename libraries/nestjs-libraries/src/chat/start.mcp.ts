@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { receiveStudioMedia } from './studio.upload';
 import { studioTools } from './studio.tools';
+import { StudioProviders } from './studio.providers';
+import { FlowsService } from '../database/prisma/flows/flows.service';
+import { StudioInstagramService } from '../database/prisma/studio/studio-instagram.service';
+import { PostsService } from '../database/prisma/posts/posts.service';
+import { EncryptionService } from '../crypto/encryption.service';
 import { importedGrantId, studioGrant } from './studio.grant';
 import { PrismaService } from '../database/prisma/prisma.service';
 import { INestApplication } from '@nestjs/common';
@@ -121,9 +126,6 @@ export const startMcp = async (app: INestApplication) => {
     'clippingStatusTool',
     'clippingWidgetTicketTool',
   ];
-  const claudeTools = Object.fromEntries(
-    Object.entries(tools).filter(([name]) => !claudeHiddenTools.includes(name))
-  ) as typeof tools;
 
   // Everything the OAuth discovery advertises (resources, issuers, endpoints)
   // hangs off one base, joined without dropping its path: in production
@@ -206,20 +208,39 @@ export const startMcp = async (app: INestApplication) => {
   // The directory-facing servers don't get the agent's tool - it is an
   // annotation-less catch-all ask_postqueen tool, which the ChatGPT and
   // Claude directory reviews reject
+  const oauthTools = studio ? studioTools(studio, tools, {
+      providers: app.get(StudioProviders, { strict: false }),
+      flows: app.get(FlowsService, { strict: false }),
+      calendar: app.get(StudioInstagramService, { strict: false }),
+      posts: app.get(PostsService, { strict: false }),
+      encryption: app.get(EncryptionService, { strict: false }),
+    }) : tools;
+  const studioApi = studio ? new URL('/api', process.env.FRONTEND_URL).href : widgetBackendUrl;
+  const oauthWidgets: AppResources = studio ? {
+    [UPLOAD_WIDGET_URI]: {
+      ...appResources[UPLOAD_WIDGET_URI],
+      name: 'Enviar mídia',
+      description: 'Escolher imagens e vídeos para a biblioteca do Mali Posts',
+      html: uploadWidgetHtml(studioApi, true),
+      meta: { ...appResources[UPLOAD_WIDGET_URI].meta, csp: { connectDomains: [new URL(studioApi).origin] } },
+    },
+  } : appResources;
   const oauthServer = new MCPServer({
     name: 'PostQueen MCP',
     version: '1.0.0',
     protocolVersion: '2026-07-28',
-    tools: studio ? studioTools(studio, tools) : tools,
-    appResources: studio ? undefined : appResources,
+    tools: oauthTools,
+    appResources: oauthWidgets,
   });
 
   const claudeOauthServer = new MCPServer({
     name: 'PostQueen MCP',
     version: '1.0.0',
     protocolVersion: '2026-07-28',
-    tools: claudeTools,
-    appResources: claudeAppResources,
+    tools: Object.fromEntries(
+      Object.entries(oauthTools).filter(([name]) => !claudeHiddenTools.includes(name))
+    ) as typeof tools,
+    appResources: studio ? oauthWidgets : claudeAppResources,
   });
 
   // Two RFC 8414 path-based issuers backed by the same endpoints and code.
@@ -443,6 +464,7 @@ export const startMcp = async (app: INestApplication) => {
             studioUserId: grant.userId,
             studioGrantId: grant.id,
             studioGrantVersion: importedGrantId(grant.accessToken!),
+            studioWidgetVerifier: req.get('x-mali-widget-verifier'),
           }
         : null
       : await resolveAuth(token!);
@@ -454,7 +476,7 @@ export const startMcp = async (app: INestApplication) => {
     endListenStream(req, res);
     fixAcceptHeader(req);
     await runWithContext({ requestId: studio ? randomUUID() : token!, auth }, async () => {
-      await (studio ? oauthServer : mcpServer).startHTTP({
+      await mcpServer.startHTTP({
         url: url,
         httpPath: url.pathname,
         options: {

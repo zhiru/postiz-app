@@ -1,6 +1,7 @@
 'use strict';
 
 const { isIP } = require('node:net');
+const { createHash, randomBytes } = require('node:crypto');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 
@@ -61,6 +62,7 @@ async function forwardMachine(
     redirect: 'error',
     signal: AbortSignal.timeout(90000),
   };
+  let widgetTicket;
   if (post) {
     const media = req.headers['content-type']
       ?.split(';')[0]
@@ -76,6 +78,25 @@ async function forwardMachine(
       return send(res, 415);
     headers['content-type'] = media;
     init.body = await collect(req, rpc ? 7 * 1024 * 1024 : 16384);
+    // Mastra serializes the tool's output to both content and structuredContent.
+    // Give it only the verifier. The secret belongs exclusively in result._meta.
+    if (rpc) {
+      let message;
+      try {
+        message = JSON.parse(init.body);
+      } catch {
+        /* let MCP validate */
+      }
+      if (
+        message?.method === 'tools/call' &&
+        message.params?.name === 'uploadWidgetTool'
+      ) {
+        widgetTicket = randomBytes(32).toString('hex');
+        headers['x-mali-widget-verifier'] = createHash('sha256')
+          .update(widgetTicket)
+          .digest('hex');
+      }
+    }
   }
   const reply = await call('http://backend:3000/' + endpoint, init);
   if (reply.status >= 500) {
@@ -96,6 +117,36 @@ async function forwardMachine(
   ]) {
     const value = reply.headers.get(k);
     if (value) res.setHeader(k, value);
+  }
+  if (widgetTicket && reply.status === 200 && reply.body) {
+    // Only the widget setup response is small and bounded. The older SDK
+    // returns one JSON object per SSE data line, the newer SDK returns JSON.
+    const encode = (raw) => {
+      const message = JSON.parse(raw);
+      const result = message.result;
+      if (
+        !result?.isError &&
+        /^mw_[a-f0-9]{64}$/.test(result?.structuredContent?.sessionId || '')
+      ) {
+        result._meta = {
+          ...result._meta,
+          uploadHeaders: { 'X-Postiz-Upload-Ticket': widgetTicket },
+        };
+      }
+      return JSON.stringify(message);
+    };
+    const body = (await collect(reply.body, 64 * 1024)).toString('utf8');
+    const sse = reply.headers
+      .get('content-type')
+      ?.startsWith('text/event-stream');
+    const payload = sse
+      ? body.replace(
+          /^data: *(\{[^\r\n]*\})/gm,
+          (_, line) => 'data: ' + encode(line),
+        )
+      : encode(body);
+    res.writeHead(200);
+    return res.end(payload);
   }
   res.writeHead(reply.status);
   if (reply.body) await pipeline(Readable.fromWeb(reply.body), res);

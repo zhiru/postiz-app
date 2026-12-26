@@ -726,11 +726,25 @@ async function serve(req, res) {
     await reply.body?.cancel();
     return send(res, reply.status);
   }
-  if (mcp && /^\/api\/studio-transfer\/mu_[0-9a-f]{64}$/.test(path)) {
+  if (mcp && /^\/api\/studio-transfer\/m[uw]_[0-9a-f]{64}$/.test(path)) {
+    const widget = path.startsWith("/api/studio-transfer/mw_");
+    // Sandboxed widgets use a capability, never session cookies. No CORS
+    // exception for ordinary uploads, OAuth, MCP or any other API route.
+    if (widget && req.url === path) {
+      if (req.headers.cookie || req.headers.authorization) return send(res, 403);
+      res.setHeader("Access-Control-Allow-Origin", "*");
+      res.setHeader("Cache-Control", "no-store");
+      if (req.method === "OPTIONS") {
+        if (req.headers["access-control-request-method"] !== "POST") return send(res, 405);
+        res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Postiz-Upload-Ticket");
+        res.setHeader("Access-Control-Allow-Methods", "POST");
+        return send(res, 204);
+      }
+    }
     const ticket = req.headers["x-postiz-upload-ticket"];
     const type = req.headers["content-type"];
     const length = Number(req.headers["content-length"]);
-    if (req.method !== "POST" || req.url !== path || req.headers.origin ||
+    if (req.method !== "POST" || req.url !== path || (!widget && req.headers.origin) ||
         !/^multipart\/form-data; *boundary=/.test(type || "") ||
         !/^[0-9a-f]{64}$/.test(ticket || "") || !Number.isSafeInteger(length) ||
         length < 1 || length > 101 * 1024 * 1024) return send(res, 400);

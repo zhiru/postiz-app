@@ -1,13 +1,30 @@
 import { studioAnalytics } from './studio.analytics';
 import { stagedBy, studioUploads } from './studio.upload';
 import { createTool } from '@mastra/core/tools';
-import { createHash } from 'node:crypto';
+import { normalizeCaptionSpacing } from '@gitroom/helpers/utils/sanitize.post.content';
+import { submission } from '../database/prisma/studio/studio-instagram.media';
+import {
+  actor,
+  channel,
+  digest,
+  key,
+  postFields,
+  Row,
+  studioTool,
+  version,
+} from './studio.scope';
+import { studioChannels } from './studio.channels';
+import { deletionState, freeDraft, studioCalendar } from './studio.calendar';
+import { studioCreation } from './studio.creation';
+import type { PostsService } from '../database/prisma/posts/posts.service';
+import type { StudioProviders } from './studio.providers';
+import type { EncryptionService } from '../crypto/encryption.service';
+import type { FlowsService } from '../database/prisma/flows/flows.service';
+import type { StudioInstagramService } from '../database/prisma/studio/studio-instagram.service';
 import z from 'zod';
-import { getAuth } from './async.storage';
 import { PrismaService } from '../database/prisma/prisma.service';
 import { Prisma } from '../database/prisma/generated/client';
 
-const key = z.string().regex(/^[\w-]{1,100}$/);
 const read = {
   annotations: {
     readOnlyHint: true,
@@ -19,38 +36,6 @@ const read = {
 const localWrite = {
   annotations: { ...read.annotations, readOnlyHint: false },
 };
-const channel = {
-  id: true,
-  profileId: true,
-  name: true,
-  customName: true,
-  picture: true,
-  providerIdentifier: true,
-  disabled: true,
-  refreshNeeded: true,
-};
-const postFields = {
-  id: true,
-  group: true,
-  content: true,
-  publishDate: true,
-  updatedAt: true,
-  state: true,
-  error: true,
-  image: true,
-  settings: true,
-  releaseURL: true,
-  integration: { select: channel },
-} satisfies Prisma.PostSelect;
-type Row = Prisma.PostGetPayload<{ select: typeof postFields }>;
-
-function actor() {
-  const auth = getAuth<{ id: string; studioUserId: string }>();
-  if (!auth?.id || !auth.studioUserId)
-    throw new Error('Workspace authorization required');
-  return { organizationId: auth.id, userId: auth.studioUserId };
-}
-
 function parse(value: string | null) {
   try {
     return JSON.parse(value || 'null');
@@ -85,7 +70,7 @@ function describe(p: Row, includeMedia = true) {
     // Recipient lists, transport settings and remote diagnostics are private.
     settings: {
       __type: p.integration.providerIdentifier,
-      post_type: settings?.post_type,
+      ...visibleSettings(p.integration.providerIdentifier, settings),
     },
     integrationId: p.integration.id,
     integrationName: p.integration.customName || p.integration.name,
@@ -146,17 +131,114 @@ const failure = {
       'Confira a marca, a mídia e os campos do rascunho. Nenhum envio foi iniciado.',
   },
 };
-const digest = (data: unknown) =>
-  createHash('sha256').update(JSON.stringify(data)).digest('hex');
-const version = (row: Row) =>
-  digest([
-    row.id,
-    row.updatedAt,
-    row.state,
-    row.content,
-    row.image,
-    row.settings,
-  ]);
+// Keep transport settings out of patches, including arbitrary callback URLs.
+const instagramPatch = submission.shape.settings
+  .omit({ __type: true, pq_notify: true, pq_ai_thread: true })
+  .partial()
+  .extend({ post_type: z.enum(['post', 'reel', 'story']).optional() })
+  .strict();
+const settingsByChannel: Record<string, z.ZodObject> = {
+  instagram: instagramPatch,
+  'instagram-standalone': instagramPatch,
+  youtube: z.strictObject({
+    title: z.string().trim().min(1).max(100).optional(),
+    type: z.enum(['private', 'public', 'unlisted']).optional(),
+    selfDeclaredMadeForKids: z.enum(['yes', 'no', '']).optional(),
+    tags: z
+      .array(
+        z.strictObject({
+          value: z.string().max(100),
+          label: z.string().max(100),
+        }),
+      )
+      .max(100)
+      .optional(),
+  }),
+  gmb: z.strictObject({
+    topicType: z.enum(['STANDARD', 'EVENT', 'OFFER']).optional(),
+    callToActionType: z
+      .enum([
+        'NONE',
+        'BOOK',
+        'ORDER',
+        'SHOP',
+        'LEARN_MORE',
+        'SIGN_UP',
+        'GET_OFFER',
+        'CALL',
+      ])
+      .optional(),
+    callToActionUrl: z.url({ protocol: /^https$/ }).optional(),
+    offerRedeemUrl: z.url({ protocol: /^https$/ }).optional(),
+    eventTitle: z.string().max(200).optional(),
+    eventStartDate: z.iso.date().optional(),
+    eventEndDate: z.iso.date().optional(),
+    eventStartTime: z
+      .string()
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+      .optional(),
+    eventEndTime: z
+      .string()
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+      .optional(),
+    offerCouponCode: z.string().max(200).optional(),
+    offerTerms: z.string().max(2000).optional(),
+  }),
+};
+function visibleSettings(
+  provider: string,
+  settings: Record<string, unknown> | null,
+) {
+  const schema = Object.hasOwn(settingsByChannel, provider)
+    ? settingsByChannel[provider]
+    : null;
+  if (!schema || !settings) return {};
+  return Object.fromEntries(
+    Object.keys(schema.shape).flatMap((name) => {
+      const parsed = schema.shape[name].safeParse(settings[name]);
+      return parsed.success && parsed.data !== undefined
+        ? [[name, parsed.data]]
+        : [];
+    }),
+  );
+}
+function mergedSettings(
+  post: Row,
+  patch: Record<string, unknown> | undefined,
+  fromPairs: boolean,
+) {
+  if (patch === undefined) return post.settings;
+  const provider = post.integration.providerIdentifier;
+  if (!Object.hasOwn(settingsByChannel, provider))
+    throw Error('Unsupported channel');
+  const existing = post.settings ? JSON.parse(post.settings) : {};
+  const schema = settingsByChannel[provider];
+  // The key/value protocol sends strings. A title or coupon that happens
+  // to look like JSON is still text. Decode only when the field requires it.
+  const candidate = fromPairs
+    ? Object.fromEntries(
+        Object.entries(patch).map(([name, value]) => {
+          if (
+            typeof value === 'string' &&
+            Object.hasOwn(schema.shape, name) &&
+            !schema.shape[name].safeParse(value).success
+          )
+            return [name, JSON.parse(value)];
+          return [name, value];
+        }),
+      )
+    : patch;
+  const updates = schema.parse(candidate);
+  if (
+    !Object.keys(updates).length ||
+    !existing ||
+    Array.isArray(existing) ||
+    typeof existing !== 'object' ||
+    (existing.__type && existing.__type !== provider)
+  )
+    throw Error('Invalid settings');
+  return JSON.stringify({ ...existing, ...updates, __type: provider });
+}
 
 const editable = z
   .object({
@@ -178,10 +260,120 @@ const editable = z
       .max(20)
       .optional(),
     dryRun: z.boolean().optional(),
-    normalizeSpacing: z.literal(false).optional(),
+    settings: z.record(z.string(), z.unknown()).optional(),
+    normalizeSpacing: z.boolean().optional(),
     previewHash: z.string().max(100).optional(),
   })
   .strict();
+
+async function editInside(
+  tx: Prisma.TransactionClient,
+  data: z.infer<typeof editable>,
+  mode: 'preview' | 'edit' | 'settings',
+) {
+  const { organizationId, userId } = actor();
+  const where = {
+    id: data.id,
+    organizationId,
+    ...freeDraft,
+    integration: { organizationId, disabled: false, deletedAt: null },
+  };
+  const post = await tx.post.findFirstOrThrow({
+    where,
+    select: postFields,
+  });
+  const profileId = post.profileId;
+  if (
+    !profileId ||
+    profileId !== post.integration.profileId ||
+    version(post) !== data.version
+  )
+    throw Error('Version changed');
+  await tx.profileMember.findFirstOrThrow({
+    where: {
+      profileId,
+      userId,
+      role: { in: ['OWNER', 'MANAGER'] },
+      profile: { organizationId, deletedAt: null },
+    },
+    select: { id: true },
+  });
+  let image = post.image;
+  if (data.media) {
+    const files = [];
+    for (const a of data.media) {
+      if (!a.path && !a.id) throw Error('Select a file');
+      const f = await tx.media.findFirstOrThrow({
+        where: {
+          id: a.id,
+          path: a.path,
+          organizationId,
+          profileId,
+          deletedAt: null,
+          status: 'ready',
+        },
+        select: {
+          id: true,
+          path: true,
+          alt: true,
+          thumbnail: true,
+          thumbnailTimestamp: true,
+        },
+      });
+      if (
+        (a.thumbnail && a.thumbnail !== f.thumbnail) ||
+        (a.thumbnailTimestamp != null &&
+          a.thumbnailTimestamp !== f.thumbnailTimestamp)
+      )
+        throw Error('Thumbnail');
+      const existing = parse(post.image);
+      const old = Array.isArray(existing)
+        ? existing.find((m) => m?.id === f.id && m?.path === f.path)
+        : undefined;
+      files.push({ ...old, ...f, alt: a.alt ?? old?.alt ?? f.alt });
+    }
+    image = JSON.stringify(files);
+  }
+  const raw = data.content ?? post.content;
+  const content = data.normalizeSpacing ? normalizeCaptionSpacing(raw) : raw;
+  const settings = mergedSettings(post, data.settings, mode === 'settings');
+  if (!content.trim() && !parse(image)?.length) throw Error('Empty');
+  const previewHash = digest([data.id, data.version, content, image, settings]);
+  const apply = mode !== 'preview' && data.dryRun === false;
+  const modified =
+    content !== post.content ||
+    image !== post.image ||
+    settings !== post.settings;
+  if (apply && modified) {
+    if (mode !== 'settings' && previewHash !== data.previewHash)
+      throw Error('Confirm preview');
+    const changed = await tx.post.updateMany({
+      where: {
+        ...where,
+        profileId,
+        updatedAt: post.updatedAt,
+        content: post.content,
+        image: post.image,
+        settings: post.settings,
+      },
+      data: { content, image, settings },
+    });
+    if (changed.count !== 1) throw Error('Conflict');
+  }
+  const row = apply
+    ? await tx.post.findFirstOrThrow({ where, select: postFields })
+    : post;
+  return {
+    output: {
+      ...describe({ ...row, image, content, settings }),
+      modified,
+      before: apply ? undefined : describe(post),
+      version: version(row),
+      previewHash,
+      dryRun: !apply,
+    },
+  };
+}
 
 function draftEdit(
   db: PrismaService,
@@ -193,112 +385,16 @@ function draftEdit(
     description: preview
       ? 'Confira uma edição sem alterar o rascunho. Devolve previewHash.'
       : 'Edite texto e mídias de um rascunho sem aprovação iniciada. Primeiro valide e envie previewHash e version. Nunca publica.',
-    inputSchema: editable,
+    inputSchema: editable.omit({ settings: true }),
     mcp: preview ? read : localWrite,
     outputSchema: z.object({
       output: z.unknown().optional(),
       error: z.string().optional(),
     }),
     execute: async (data) => {
-      const { organizationId, userId } = actor();
       try {
         return await db.$transaction(
-          async (tx) => {
-            const where = {
-              id: data.id,
-              organizationId,
-              state: 'DRAFT' as const,
-              parentPostId: null,
-              deletedAt: null,
-              publishClaim: null,
-              reviewLinks: { none: {} },
-              comments: { none: {} },
-              integration: { organizationId, disabled: false, deletedAt: null },
-            };
-            const post = await tx.post.findFirstOrThrow({
-              where,
-              select: { ...postFields, profileId: true },
-            });
-            const profileId = post.profileId;
-            if (
-              !profileId ||
-              profileId !== post.integration.profileId ||
-              version(post) !== data.version
-            )
-              throw Error('Version changed');
-            await tx.profileMember.findFirstOrThrow({
-              where: {
-                profileId,
-                userId,
-                role: { in: ['OWNER', 'MANAGER'] },
-                profile: { organizationId, deletedAt: null },
-              },
-              select: { id: true },
-            });
-            let image = post.image;
-            if (data.media) {
-              const files = [];
-              for (const a of data.media) {
-                if (!a.path && !a.id) throw Error('Select a file');
-                const f = await tx.media.findFirstOrThrow({
-                  where: {
-                    id: a.id,
-                    path: a.path,
-                    organizationId,
-                    profileId,
-                    deletedAt: null,
-                    status: 'ready',
-                  },
-                  select: {
-                    id: true,
-                    path: true,
-                    alt: true,
-                    thumbnail: true,
-                    thumbnailTimestamp: true,
-                  },
-                });
-                if (
-                  (a.thumbnail && a.thumbnail !== f.thumbnail) ||
-                  (a.thumbnailTimestamp != null &&
-                    a.thumbnailTimestamp !== f.thumbnailTimestamp)
-                )
-                  throw Error('Thumbnail');
-                files.push({ ...f, alt: a.alt ?? f.alt });
-              }
-              image = JSON.stringify(files);
-            }
-            const content = data.content ?? post.content;
-            if (!content.trim() && !parse(image)?.length) throw Error('Empty');
-            const previewHash = digest([data.id, data.version, content, image]);
-            const apply = !preview && data.dryRun === false;
-            if (apply) {
-              if (previewHash !== data.previewHash)
-                throw Error('Confirm preview');
-              const changed = await tx.post.updateMany({
-                where: {
-                  ...where,
-                  profileId,
-                  updatedAt: post.updatedAt,
-                  content: post.content,
-                  image: post.image,
-                  settings: post.settings,
-                },
-                data: { content, image },
-              });
-              if (changed.count !== 1) throw Error('Conflict');
-            }
-            const row = apply
-              ? await tx.post.findFirstOrThrow({ where, select: postFields })
-              : post;
-            return {
-              output: {
-                ...describe({ ...row, image, content }),
-                version: version(row),
-                previewHash,
-                dryRun: !apply,
-              },
-            };
-          },
+          (tx) => editInside(tx, data, preview ? 'preview' : 'edit'),
           { isolationLevel: 'Serializable' },
         );
       } catch {
@@ -311,8 +407,162 @@ function draftEdit(
   });
 }
 
-// Only this entry point writes. Neither scheduler nor delivery clients are in
-// scope. An existing draft must match the entire original request on retry.
+const patches = z
+  .array(
+    z.strictObject({
+      id: key,
+      changes: editable.omit({ id: true, dryRun: true }),
+    }),
+  )
+  .min(1)
+  .max(50);
+function studioPatches(db: PrismaService) {
+  return {
+    postSettingsTool: studioTool(
+      'postSettingsTool',
+      'Ajuste propriedades de um rascunho sem revisão, usando a versão atual. A legenda e a data são preservadas.',
+      z.strictObject({
+        id: key,
+        version: key,
+        settings: z
+          .array(
+            z.strictObject({
+              key: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,59}$/),
+              value: z.string().max(4096),
+            }),
+          )
+          .min(1)
+          .max(20),
+      }),
+      'destructive',
+      async ({ id, version, settings }) => {
+        if (new Set(settings.map((s) => s.key)).size !== settings.length)
+          throw new Error('Duplicate key');
+        const changes = Object.fromEntries(
+          settings.map(({ key, value }) => [key, value]),
+        );
+        const { output } = await db.$transaction(
+          (tx) =>
+            editInside(
+              tx,
+              { id, version, settings: changes, dryRun: false },
+              'settings',
+            ),
+          { isolationLevel: 'Serializable' },
+        );
+        return {
+          output: {
+            postId: output.id,
+            version: output.version,
+            publishDate: output.publishDate,
+          },
+        };
+      },
+    ),
+    bulkUpdatePostsTool: studioTool(
+      'bulkUpdatePostsTool',
+      'Edite até 50 rascunhos. updatesJson contém [{id,changes:{version,content?,media?,settings?,normalizeSpacing?,previewHash?}}]. Primeiro simule, depois confirme cada previewHash com dryRun=false. Repita a mesma chave em caso de falha.',
+      z.strictObject({
+        updatesJson: z.string().max(500000),
+        idempotencyKey: z.string().min(8).max(200),
+        dryRun: z.boolean().default(true),
+      }),
+      'destructive',
+      async ({ updatesJson, idempotencyKey, dryRun }) => {
+        const { organizationId, userId } = actor();
+        const updates = patches.parse(JSON.parse(updatesJson));
+        if (new Set(updates.map((p) => p.id)).size !== updates.length)
+          throw Error('Duplicate');
+        const results = [];
+        for (const { id, changes } of updates) {
+          try {
+            const item = await db.$transaction(
+              async (tx) => {
+                const operation =
+                  'mb_' + digest([organizationId, userId, idempotencyKey, id]);
+                const requestHash = digest(changes);
+                if (!dryRun) {
+                  const previous = await tx.postOperation.findUnique({
+                    where: { id: operation },
+                  });
+                  if (previous) {
+                    if (
+                      previous.requestHash !== requestHash ||
+                      previous.organizationId !== organizationId ||
+                      !previous.profileId
+                    )
+                      throw Error('Conflict');
+                    await tx.post.findFirstOrThrow({
+                      where: {
+                        id,
+                        organizationId,
+                        profileId: previous.profileId,
+                        deletedAt: null,
+                        profile: {
+                          organizationId,
+                          deletedAt: null,
+                          members: {
+                            some: {
+                              userId,
+                              role: { in: ['OWNER', 'MANAGER'] },
+                            },
+                          },
+                        },
+                        integration: {
+                          organizationId,
+                          profileId: previous.profileId,
+                          deletedAt: null,
+                        },
+                      },
+                      select: { id: true },
+                    });
+                    return { ...JSON.parse(previous.result!), replayed: true };
+                  }
+                }
+                const { output } = await editInside(
+                  tx,
+                  { ...changes, id, dryRun },
+                  'edit',
+                );
+                if (dryRun) return { ...output, status: 'preview' };
+                const result = {
+                  id,
+                  status: output.modified ? 'updated' : 'skipped',
+                  version: output.version,
+                };
+                const { profileId } = await tx.post.findFirstOrThrow({
+                  where: { id, organizationId },
+                  select: { profileId: true },
+                });
+                await tx.postOperation.create({
+                  data: {
+                    id: operation,
+                    organizationId,
+                    profileId,
+                    requestHash,
+                    result: JSON.stringify(result),
+                  },
+                });
+                return result;
+              },
+              { isolationLevel: 'Serializable' },
+            );
+            results.push(item);
+          } catch {
+            results.push({
+              id,
+              status: 'failed',
+              error: 'Confira a versão, a prévia, a chave e a marca.',
+            });
+          }
+        }
+        return { output: { dryRun, results } };
+      },
+    ),
+  };
+}
+
+// Draft creation never calls delivery clients. A retry must match the entire original request.
 export async function saveStudioDrafts(
   db: PrismaService,
   body: z.infer<typeof draftInput>,
@@ -475,7 +725,17 @@ const byId = z.object({
 });
 const pageSize = 50;
 
-export function studioTools(db: PrismaService, available: Record<string, any>) {
+export function studioTools(
+  db: PrismaService,
+  available: Record<string, any>,
+  services: {
+    flows: FlowsService;
+    calendar: StudioInstagramService;
+    posts: PostsService;
+    providers: StudioProviders;
+    encryption: EncryptionService;
+  },
+) {
   const schema = available.integrationSchema;
   const preserved = schema
     ? {
@@ -531,13 +791,22 @@ export function studioTools(db: PrismaService, available: Record<string, any>) {
           },
           select: postFields,
         });
-        if (!row) return { error: 'Publicação indisponível.' };
+        if (
+          !row ||
+          !row.profileId ||
+          row.profileId !== row.integration.profileId
+        )
+          return { error: 'Publicação indisponível.' };
         const data = describe(row);
         return {
           output: {
             ...data,
             version: version(row),
             releaseURL: row.releaseURL,
+            remoteId: row.externalId || row.releaseId || undefined,
+            removed:
+              (await deletionState(db, organizationId, row)).status ===
+              'deleted',
             posts: [
               {
                 id: row.id,
@@ -551,7 +820,16 @@ export function studioTools(db: PrismaService, available: Record<string, any>) {
     });
   return {
     ...preserved,
-    ...studioUploads(db),
+    ...studioUploads(db, services.providers),
+    ...studioPatches(db),
+    ...studioChannels(db, services.flows, services.providers),
+    ...studioCalendar(
+      db,
+      services.calendar,
+      services.posts,
+      services.providers,
+    ),
+    ...studioCreation(db, services.providers, services.encryption),
     ...studioAnalytics(db),
     validatePostTool: draftEdit(db, 'validatePostTool'),
     updatePostTool: draftEdit(db, 'updatePostTool'),
