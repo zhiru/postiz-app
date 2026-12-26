@@ -16,6 +16,22 @@ describe('FlowsController Instagram media profile scope', () => {
   const org = { id: 'org-1' } as any;
   const profile = { id: 'profile-1' } as any;
 
+  it('uses the profile-scoped editor views for the dashboard', async () => {
+    const flows = createMock<FlowsService>();
+    const controller = new FlowsController(
+      flows,
+      createMock<CredentialService>()
+    );
+    await controller.getFlows(org, profile);
+    await controller.getFlow(org, profile, 'flow');
+    expect(flows.getFlowsForEditor).toHaveBeenCalledWith('org-1', 'profile-1');
+    expect(flows.getFlowForEditor).toHaveBeenCalledWith(
+      'org-1',
+      'flow',
+      'profile-1'
+    );
+  });
+
   it('passes the selected profile and pagination to post reads', async () => {
     const flows = createMock<FlowsService>();
     const controller = new FlowsController(flows, createMock<CredentialService>());

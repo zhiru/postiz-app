@@ -63,21 +63,30 @@ describe('FlowMessageService', () => {
     message: 'Hello',
     interactionAt: Date.now(),
   };
-  it('cannot send follower preparation even if its stored status is active', async () => {
-    repo.getFlowById.mockResolvedValue({
-      organizationId: 'org',
-      integrationId: 'i',
-      status: 'ACTIVE',
-      nodes: [
-        {
-          type: 'TRIGGER',
-          data: JSON.stringify({ triggerType: 'new_follower' }),
-        },
-      ],
-    } as any);
-    await expect(service.send(input)).rejects.toThrow(/Meta/);
-    expect(delivery.sendOnce).not.toHaveBeenCalled();
-  });
+  it.each([
+    { data: JSON.stringify({ triggerType: 'new_follower' }) },
+    {
+      label: 'new_follower',
+      data: JSON.stringify({ triggerType: 'story_reply' }),
+    },
+    { label: 'new_follower', data: 'invalid' },
+  ])(
+    'blocks follower preparations before loading credentials for %j',
+    async (node) => {
+      repo.getFlowById.mockResolvedValue({
+        organizationId: 'org',
+        integrationId: 'i',
+        status: 'ACTIVE',
+        nodes: [{ type: 'TRIGGER', ...node }],
+      } as any);
+      await expect(service.send(input)).rejects.toThrow(/Meta/);
+      expect(integrations.getIntegrationById).not.toHaveBeenCalled();
+      expect(delivery.sendOnce).not.toHaveBeenCalled();
+      expect(provider.sendDM).not.toHaveBeenCalled();
+      expect(provider.sendMediaDM).not.toHaveBeenCalled();
+      expect(provider.sendPrivateReply).not.toHaveBeenCalled();
+    }
+  );
   beforeEach(() => {
     jest.clearAllMocks();
     repo.getFlowById.mockResolvedValue({

@@ -268,14 +268,38 @@ describe('New follower preparation remains non-executable', () => {
       .mockResolvedValue(undefined);
     return { repo, service, subscribe };
   };
-  it('saves preparation with version two even when an old client omits the flag', async () => {
-    const { repo, service } = setup();
-    await service.saveCanvas('org', 'f', body() as any, 'profile');
-    expect(repo.getFlow).toHaveBeenCalledWith('org', 'f', 'profile');
-    expect(
-      JSON.parse(repo.saveCanvas.mock.calls[0][2][0].data).executionVersion
-    ).toBe(2);
-  });
+  const unversioned = () =>
+    graph([n('t', 'TRIGGER', { triggerType: 'new_follower' }), dm('a')]);
+
+  it.each(['PAUSED', 'DRAFT'])(
+    'saves a %s preparation as V2 when neither the client nor stored flow has a version',
+    async (status) => {
+      const { repo, service } = setup();
+      repo.getFlow.mockResolvedValue({ status, nodes: [], edges: [] });
+      await service.saveCanvas('org', 'f', unversioned() as any, 'profile');
+      expect(repo.getFlow).toHaveBeenCalledWith('org', 'f', 'profile');
+      expect(
+        JSON.parse(repo.saveCanvas.mock.calls[0][2][0].data)
+      ).toMatchObject({
+        triggerType: 'new_follower',
+        executionVersion: 2,
+      });
+    }
+  );
+
+  it.each(['ARCHIVED', 'ACTIVE'])(
+    'does not convert a legacy flow with status %s into a follower preparation',
+    async (status) => {
+      const { repo, service, subscribe } = setup();
+      repo.getFlow.mockResolvedValue({ status, nodes: [n('t', 'TRIGGER')] });
+      await expect(
+        service.saveCanvas('org', 'f', unversioned() as any, 'profile')
+      ).rejects.toMatchObject({ status: 400 });
+      expect(repo.saveCanvas).not.toHaveBeenCalled();
+      expect(subscribe).not.toHaveBeenCalled();
+    }
+  );
+
   it('cannot activate preparation or change webhook subscriptions', async () => {
     const { repo, service, subscribe } = setup();
     await expect(
@@ -336,6 +360,129 @@ describe('New follower preparation remains non-executable', () => {
     expect(repo.updateFlowStatus).not.toHaveBeenCalled();
     expect(subscribe).not.toHaveBeenCalled();
   });
+  it('does not treat an old follower label as an open Story conversation', async () => {
+    const { repo, service } = setup();
+    const node = { ...trigger('story_reply'), label: 'new_follower' };
+    const canvas = graph([node, dm('a'), dm('b')]);
+    expect(() => validateFlowSequence(canvas as any)).toThrow(/Meta/);
+    await expect(
+      service.saveCanvas('org', 'f', canvas as any, 'profile')
+    ).rejects.toThrow(/reply/i);
+    expect(repo.saveCanvas).not.toHaveBeenCalled();
+  });
+
+  it('requires an opening message before a follower reply wait on every branch', async () => {
+    const { repo, service } = setup();
+    const canvas = {
+      nodes: [
+        trigger('new_follower'),
+        n('c', 'CONDITION'),
+        dm('a'),
+        wait(),
+        dm('b'),
+      ],
+      edges: [
+        { sourceNodeId: 't', targetNodeId: 'c' },
+        { sourceNodeId: 'c', targetNodeId: 'a', sourceHandle: 'match' },
+        { sourceNodeId: 'c', targetNodeId: 'w', sourceHandle: 'no_match' },
+        { sourceNodeId: 'a', targetNodeId: 'w' },
+        { sourceNodeId: 'w', targetNodeId: 'b' },
+      ],
+    };
+    await expect(
+      service.saveCanvas('org', 'f', canvas as any, 'profile')
+    ).rejects.toThrow(/opening message/i);
+    expect(repo.saveCanvas).not.toHaveBeenCalled();
+  });
+
+  it('permits follower media only after an opening text and a reply wait', async () => {
+    const { service, repo } = setup();
+    const media = n('m', 'SEND_DM', { media: { id: 'photo', type: 'image' } });
+    const follower = trigger('new_follower');
+    for (const nodes of [
+      [follower, media],
+      [follower, dm('a'), media],
+    ]) {
+      await expect(
+        service.saveCanvas('org', 'f', graph(nodes) as any, 'profile')
+      ).rejects.toThrow(/reply/i);
+    }
+    expect(repo.saveCanvas).not.toHaveBeenCalled();
+    await service.saveCanvas(
+      'org',
+      'f',
+      graph([follower, dm('a'), wait(), media]) as any,
+      'profile'
+    );
+    expect(repo.saveCanvas).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves a legacy follower label when the editor derives labels from the returned JSON', async () => {
+    const { repo, service } = setup();
+    const node = { ...trigger('story_reply'), label: 'new_follower' };
+    const stored = { id: 'f', status: 'PAUSED', nodes: [node] };
+    repo.getFlow.mockResolvedValue(stored);
+    const getFlows = jest.fn().mockResolvedValue([stored]);
+    Object.assign(repo, { getFlows });
+    const [summary] = await service.getFlowsForEditor('org', 'profile');
+    expect(getFlows).toHaveBeenCalledWith('org', 'profile', true);
+    expect(summary.nodes[0]).not.toHaveProperty('label');
+    expect(JSON.parse(summary.nodes[0].data).triggerType).toBe('new_follower');
+    const detail = await service.getFlowForEditor('org', 'f', 'profile');
+    expect(repo.getFlow).toHaveBeenCalledWith('org', 'f', 'profile');
+    const loaded = detail.nodes[0];
+    const label = JSON.parse(loaded.data).triggerType;
+    await service.saveCanvas(
+      'org',
+      'f',
+      graph([{ ...loaded, label }, dm('a')]) as any,
+      'profile'
+    );
+    const saved = repo.saveCanvas.mock.calls[0][2][0];
+    expect(saved.label).toBe('new_follower');
+    expect(JSON.parse(saved.data)).toMatchObject({
+      executionVersion: 2,
+      triggerType: 'new_follower',
+    });
+    expect(JSON.parse(node.data).triggerType).toBe('story_reply');
+  });
+
+  it('only repairs follower triggers in the dashboard projection, leaving other nodes unchanged', async () => {
+    const { repo, service } = setup();
+    const unreadable = {
+      ...trigger(),
+      label: 'new_follower',
+      data: 'invalid',
+    };
+    const ordinary = [trigger('story_reply'), dm('a')];
+    const stored = { nodes: [unreadable, ...ordinary] };
+    repo.getFlow.mockResolvedValue(stored);
+    const detail = await service.getFlowForEditor('org', 'f', 'profile');
+    expect(JSON.parse(detail.nodes[0].data)).toEqual({
+      triggerType: 'new_follower',
+      executionVersion: 2,
+    });
+    expect(detail.nodes.slice(1)).toEqual(ordinary);
+    expect(await service.getFlow('org', 'f', 'profile')).toBe(stored);
+    expect(unreadable.data).toBe('invalid');
+    expect(repo.saveCanvas).not.toHaveBeenCalled();
+  });
+
+  it('refuses quick edits of legacy follower preparations even without a version', async () => {
+    const { repo, service, subscribe } = setup();
+    repo.getFlow.mockResolvedValue({
+      status: 'PAUSED',
+      nodes: [{ ...n('t', 'TRIGGER'), label: 'new_follower' }],
+      integrationId: 'ig',
+    });
+    await expect(
+      service.quickUpdateFlow('org', 'f', { activate: true } as any, 'profile')
+    ).rejects.toThrow(/visual builder/);
+    expect(repo.saveCanvas).not.toHaveBeenCalled();
+    expect(repo.updateFlowStatus).not.toHaveBeenCalled();
+    expect(subscribe).not.toHaveBeenCalled();
+  });
+
   it('forces preparation validation for a conflicting follower canvas without version', async () => {
     const { repo, service } = setup();
     const node = {
@@ -348,9 +495,12 @@ describe('New follower preparation remains non-executable', () => {
       graph([node, dm('a')]) as any,
       'profile'
     );
-    expect(
-      JSON.parse(repo.saveCanvas.mock.calls[0][2][0].data).executionVersion
-    ).toBe(2);
+    const saved = repo.saveCanvas.mock.calls[0][2][0];
+    expect(saved.label).toBe('new_follower');
+    expect(JSON.parse(saved.data)).toMatchObject({
+      executionVersion: 2,
+      triggerType: 'new_follower',
+    });
   });
   it('rejects a hidden second follower trigger instead of falling back to legacy', async () => {
     const { repo, service } = setup();

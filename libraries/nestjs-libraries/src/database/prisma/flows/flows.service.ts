@@ -75,6 +75,9 @@ export function validateFlowSequence(body: SaveCanvasDto, preparation = false) {
     )
   )
     fail('Unsupported trigger.');
+  // Match activation and delivery even if an older client sent a Story
+  // configuration alongside a follower label. A follow opens no DM window.
+  if (triggers[0].label === 'new_follower') trigger.triggerType = 'new_follower';
   if (trigger.triggerType === 'new_follower' && !preparation)
     fail(
       'Follow to DM requires official Meta access. This flow can only be saved as preparation.'
@@ -169,6 +172,8 @@ export function validateFlowSequence(body: SaveCanvasDto, preparation = false) {
       }
     } else if (node.type === 'DELAY') {
       if (cfg.mode === 'reply') {
+        if (trigger.triggerType === 'new_follower' && !privateSent)
+          fail('Add an opening message before waiting for a follower reply.');
         if (
           !Number.isInteger(cfg.timeoutHours) ||
           cfg.timeoutHours < 1 ||
@@ -272,6 +277,54 @@ export class FlowsService {
 
   getFlow(orgId: string, id: string, profileId?: string) {
     return this._flowsRepository.getFlow(orgId, id, profileId);
+  }
+
+  // Older canvases may identify a follower preparation only by label. The
+  // editor derives the label from the JSON on every save, even when only
+  // moving a node. Keep the same interpretation as activation and delivery.
+  private editorNodeData(node: {
+    type: string;
+    data: string | null;
+    label?: string | null;
+  }) {
+    if (node.type !== 'TRIGGER' || node.label !== 'new_follower')
+      return node.data;
+    let config;
+    try {
+      config = JSON.parse(node.data || '{}');
+    } catch {
+      // Keep the trigger blocked even if the legacy configuration is unreadable.
+      config = {};
+    }
+    return JSON.stringify({
+      ...config,
+      triggerType: 'new_follower',
+      executionVersion: 2,
+    });
+  }
+
+  async getFlowsForEditor(orgId: string, profileId?: string) {
+    const flows = await this._flowsRepository.getFlows(orgId, profileId, true);
+    return flows.map((flow) => ({
+      ...flow,
+      nodes: flow.nodes.map((node) => ({
+        id: node.id,
+        type: node.type,
+        data: this.editorNodeData(node),
+      })),
+    }));
+  }
+
+  async getFlowForEditor(orgId: string, id: string, profileId?: string) {
+    const flow = await this._flowsRepository.getFlow(orgId, id, profileId);
+    if (!flow) return null;
+    return {
+      ...flow,
+      nodes: flow.nodes.map((node) => ({
+        ...node,
+        data: this.editorNodeData(node),
+      })),
+    };
   }
 
   async handleIncomingFlowReply(input: {
@@ -757,16 +810,25 @@ export class FlowsService {
           return false;
         }
       });
+    const follower = this.getTriggerType(body) === 'new_follower';
     const sequence =
       body.executionVersion === 2 ||
       hasSequence(body.nodes) ||
       hasSequence(flow.nodes || []) ||
-      this.getTriggerType({ nodes: body.nodes as any }) === 'new_follower' ||
+      follower ||
       this.getTriggerType(flow) === 'new_follower';
     if (sequence) {
       if (flow.status === 'ACTIVE')
         throw new BadRequestException(
           'Pause the automation before changing its sequence.'
+        );
+      if (
+        follower &&
+        flow.status !== FlowStatus.DRAFT &&
+        flow.status !== FlowStatus.PAUSED
+      )
+        throw new BadRequestException(
+          'Follower preparation requires a draft or paused automation.'
         );
       validateFlowSequence(body, true);
       body = {
@@ -775,8 +837,10 @@ export class FlowsService {
           n.type === 'TRIGGER'
             ? {
                 ...n,
+                ...(follower ? { label: 'new_follower' } : {}),
                 data: JSON.stringify({
                   ...JSON.parse(n.data || '{}'),
+                  ...(follower ? { triggerType: 'new_follower' } : {}),
                   executionVersion: 2,
                 }),
               }
@@ -965,6 +1029,7 @@ export class FlowsService {
       throw new BadRequestException('Flow not found');
     }
     if (
+      this.getTriggerType(current) === 'new_follower' ||
       current.nodes.some((n) => {
         try {
           return (
@@ -1288,7 +1353,7 @@ export class FlowsService {
   }
 
   private getTriggerType(flow: {
-    nodes?: Array<{ type: string; label?: string | null; data: string | null }>;
+    nodes?: Array<{ type: string; label?: string | null; data?: string | null }>;
   }): 'comment_on_post' | 'story_reply' | 'new_follower' {
     if (
       flow.nodes?.some((n) => {

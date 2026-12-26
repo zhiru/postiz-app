@@ -68,7 +68,7 @@ export class FlowsController {
     @GetOrgFromRequest() org: Organization,
     @GetProfileFromRequest() profile: Profile | null
   ) {
-    return this._flowsService.getFlows(org.id, profile?.id);
+    return this._flowsService.getFlowsForEditor(org.id, profile?.id);
   }
 
   @Post('/')
@@ -148,7 +148,7 @@ export class FlowsController {
     @GetProfileFromRequest() profile: Profile | null,
     @Param('id') id: string
   ) {
-    return this._flowsService.getFlow(org.id, id, profile?.id);
+    return this._flowsService.getFlowForEditor(org.id, id, profile?.id);
   }
 
   @Put('/:id')

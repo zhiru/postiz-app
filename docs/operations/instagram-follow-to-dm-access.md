@@ -1,25 +1,44 @@
-# Follow to DM — preparação e solicitação de acesso
+# Follow to DM — preparação e acompanhamento do acesso
 
-## Estado em 02/11/2026
+## Solicitação existente
+
+Já existe um [pedido de avaliação do Chat NeuralTalk na comunidade da Meta](https://developers.facebook.com/community/threads/1773315837169860/).
+O [registro na issue #71](https://github.com/zhiru/postiz-app/issues/71#issuecomment-6580472102)
+identifica esse tópico como o canal original. Consulte a conversa antes de qualquer
+contato. A ausência de e-mail ou de protocolo no suporte não justifica outro pedido.
+
+Na consulta pública de 26/12/2026, a página mostrou a pergunta original, sem
+resposta visível que confirmasse a liberação. A [referência de webhooks do Instagram](https://developers.facebook.com/docs/graph-api/webhooks/reference/instagram/)
+exibiu a versão v27.0 e não listou um evento de novo seguidor. O [guia de mensagens com Instagram Login](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/messaging-api/)
+descreve conversas iniciadas por mensagem do usuário. Essas fontes públicas não
+confirmam a elegibilidade do app para o beta restrito.
+
+## Estado da preparação
 
 O gatilho `new_follower` permite preparar e salvar um grafo no editor visual.
 **Não recebe eventos de seguidores e não envia mensagens.** A ativação permanece
 bloqueada no backend e no painel, inclusive quando o cliente tenta alterar o
 status diretamente. Não existe variável de ambiente para contornar o bloqueio.
 
-O app Chat NeuralTalk (747165607585964) não apresenta evento de novo seguidor na
-lista de webhooks consultada. A tela de Unified Login informa que não existe
-configuração compatível. O produto expõe a preparação como tal; não confundir com
-verificar se um contato já segue após uma interação.
+Na consulta ao painel registrada em 02/11/2026, o app Chat NeuralTalk
+(747165607585964) não apresentava evento de novo seguidor na lista de webhooks e
+a tela de Unified Login não mostrava configuração compatível. Verificar se um
+contato já segue a conta após uma interação é uma operação distinta.
 
-O grafo usa o contrato de canvas existente: TRIGGER com
-`{"triggerType":"new_follower","executionVersion":2}`, mensagem de abertura em
-SEND_DM, DELAY `{"mode":"reply","timeoutHours":24}` e próximos passos de texto
-ou mídia. A validação de preparação é conservadora: uma primeira mensagem de
-texto e resposta antes de mais envios. Isso **não declara** que o futuro beta
-usará o mesmo contrato ou aceitará esse comportamento. Após a liberação será
-necessário implementar e testar o evento e envio inicial conforme a documentação
-oficial, em novo workflow versionado.
+No canvas atual, o nó TRIGGER usa
+`{"triggerType":"new_follower","executionVersion":2}`. Cada caminho precisa
+de uma mensagem de abertura em texto (SEND_DM) antes de uma espera por resposta
+(por exemplo, DELAY com `{"mode":"reply","timeoutHours":24}`). A validação exige
+uma resposta antes de novos envios de texto ou mídia. A Meta ainda precisa
+confirmar as regras do beta. Após a liberação, será necessário implementar e
+testar o evento e o envio inicial conforme a documentação oficial, em novo
+workflow versionado.
+
+Se o rótulo antigo ou a configuração indicar `new_follower`, o servidor grava
+os dois campos como `new_follower` ao salvar o rascunho. A lista e o editor do
+painel reconhecem o rótulo anterior. Use o editor visual para alterar essa
+preparação, pois a edição rápida não aceita esse tipo de fluxo. Uma resposta a Story
+em um campo conflitante não abre a janela de mensagens.
 
 O servidor seleciona V2 ao salvar essa preparação, exige fluxo pausado/rascunho,
 recusa ativar e exclui o tipo das entradas de comentário, Story e resposta de DM.
@@ -27,56 +46,21 @@ O serviço de envio V2 também bloqueia preparações mesmo se o status no banco
 estiver incorretamente ACTIVE. Campos do grafo não são credenciais. Não há
 migração, mudança de callback nem alteração automática das contas existentes.
 
-## Caminho para pedir acesso
+## Como acompanhar
 
-1. Abrir o [painel do app](https://developers.facebook.com/apps/747165607585964/dashboard/)
-   e o [suporte oficial da plataforma Instagram](https://developers.facebook.com/documentation/instagram-platform/support).
-2. Usar a opção de suporte ao desenvolvedor/parceiro disponível para a empresa;
-   se só houver Assistente do Desenvolvedor, solicitar encaminhamento ao canal
-   responsável por acesso ao beta. Não há formulário público de adesão confirmado
-   nesta pesquisa. Não declarar uma solicitação enviada sem protocolo/resposta.
-3. Revisar e enviar o texto abaixo pelo responsável pelo app. Ele contém apenas
-   nome e ID públicos do app e o objetivo da integração; nunca anexar tokens,
-   App Secret, contatos, conversas ou dados de seguidores.
-4. Registrar o protocolo e a resposta na issue #71. Confirmar se acesso é por app,
-   empresa, conta profissional ou combinação deles; a elegibilidade no Manychat
-   não comprova acesso do nosso app.
-5. Configurar Unified Login somente após revisar os requisitos e em uma integração
-   de teste. Não substituir callback, alterar roteamento de conversas nem reconectar
-   contas da automação ativa para tentar obter acesso.
-
-### Texto pronto para revisão/envio
-
-Subject: Request developer/partner access to Instagram Follow to DM beta
-
-Hello Meta Developer Support,
-
-We maintain the Chat NeuralTalk app (App ID 747165607585964), used by our
-self-hosted Mali Posts platform to manage authorized Instagram professional
-accounts. We would like to request official developer or partner access to the
-Instagram Follow to DM beta for welcoming newly acquired followers.
-
-Our app dashboard exposes Unified Instagram Login setup, but no compatible login
-configuration is currently selected, and no follow/new-follower event is offered
-among the Instagram webhook fields available to this app. We have prepared a
-draft-only flow editor; activation and all sends from this trigger remain blocked.
-
-Please confirm:
-- Whether independent apps can apply, and which team or program handles access.
-- Whether eligibility is app-, business-, or Instagram-account-specific, and
-  which onboarding, permissions and App Review requirements apply.
-- The official webhook field, sample payload, signature verification, identity,
-  redelivery and deduplication contract.
-- The supported initial-send endpoint, recipient identifier and authorization
-  requirements, plus opt-in, frequency limits and messaging-window rules.
-- Whether official sandbox/test accounts are available to validate the feature
-  before requesting consent from production users.
-
-We will preserve existing subscriptions and automations, honor all consent,
-frequency and messaging-window rules, and will not scrape follower lists or use
-private/unofficial APIs. Please provide the current documentation and next steps.
-
-Thank you.
+1. Confira a resposta no tópico existente e registre na [issue #71](https://github.com/zhiru/postiz-app/issues/71)
+   a fonte, a data e as condições de acesso que a Meta confirmar. Não inclua tokens,
+   App Secret, conversas ou dados de seguidores.
+2. Verifique no [painel do app](https://developers.facebook.com/apps/747165607585964/dashboard/)
+   se o acesso se aplica ao app, à empresa ou a contas profissionais específicas.
+   Uma permissão geral de mensagens ou a elegibilidade em outro serviço não basta.
+3. Antes de habilitar o gatilho, obtenha o contrato oficial do evento e do envio
+   inicial. Verifique assinatura, identificação do destinatário, reentregas,
+   limites, consentimento e janela de mensagens. Caso falte algum dado, peça
+   esclarecimento no próprio atendimento.
+4. Confirme se há contas de teste oficiais. Só configure o Unified Login em uma
+   integração isolada após revisar os requisitos. Preserve callbacks, assinaturas,
+   roteamento de conversas e conexões das automações ativas.
 
 ## Evidências e aceite futuro
 

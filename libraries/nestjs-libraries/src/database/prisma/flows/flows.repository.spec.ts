@@ -4,11 +4,13 @@ import { FlowsRepository } from './flows.repository';
 describe('FlowsRepository', () => {
   let repo: FlowsRepository;
   let flowExecution: ReturnType<typeof createPrismaRepositoryMock>;
+  let flow: ReturnType<typeof createPrismaRepositoryMock>;
 
   beforeEach(() => {
     flowExecution = createPrismaRepositoryMock('flowExecution');
+    flow = createPrismaRepositoryMock('flow');
     repo = new FlowsRepository(
-      {} as any,
+      flow as any,
       {} as any,
       {} as any,
       flowExecution as any,
@@ -17,6 +19,19 @@ describe('FlowsRepository', () => {
       {} as any,
       {} as any
     );
+  });
+
+  it('only loads trigger labels for the dashboard, scoped to its organization and profile', async () => {
+    await repo.getFlows('org', 'profile');
+    await repo.getFlows('org', 'profile', true);
+    const [external, editor] = flow.model.flow.findMany.mock.calls;
+    expect(external[0].include.nodes.select).not.toHaveProperty('label');
+    expect(editor[0].where).toMatchObject({
+      organizationId: 'org',
+      profileId: 'profile',
+      deletedAt: null,
+    });
+    expect(editor[0].include.nodes.select).toMatchObject({ label: true });
   });
 
   it('scopes reply waits to an active flow, organization, channel and sender', async () => {

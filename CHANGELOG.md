@@ -7,6 +7,8 @@ Fork do [Postiz](https://github.com/gitroomhq/postiz-app) (AGPL-3.0).
 
 ## [Unreleased]
 
+- No Flow Builder, rascunhos de novo seguidor exigem uma mensagem de abertura antes de aguardar resposta em cada caminho. A validação reconhece rótulos antigos, impede salvar a preparação em automações arquivadas e mantém a ativação bloqueada até a [liberação da Meta](docs/operations/instagram-follow-to-dm-access.md).
+
 - Super administradores podem convidar outro super administrador em Configurações > Equipe. A opção só aparece para quem já é super administrador e o servidor recusa o convite vindo de administrador ou usuário.
 - Corrigida a seleção do Instagram quando a mesma pessoa autoriza o Facebook Business em mais de um perfil da organização.
 

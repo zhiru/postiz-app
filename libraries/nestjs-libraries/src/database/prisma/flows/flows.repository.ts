@@ -28,7 +28,7 @@ export class FlowsRepository {
     private _ignoredMedia: PrismaRepository<'ignoredMedia'>
   ) {}
 
-  getFlows(orgId: string, profileId?: string) {
+  getFlows(orgId: string, profileId?: string, includeTriggerLabel = false) {
     return this._flow.model.flow.findMany({
       where: {
         organizationId: orgId,
@@ -46,7 +46,12 @@ export class FlowsRepository {
         },
         nodes: {
           where: { type: 'TRIGGER' },
-          select: { id: true, type: true, data: true },
+          select: {
+            id: true,
+            type: true,
+            data: true,
+            ...(includeTriggerLabel ? { label: true } : {}),
+          },
           take: 1,
         },
         _count: {
