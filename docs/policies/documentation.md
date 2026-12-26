@@ -4,11 +4,11 @@
 
 ## Onde colocar cada informação
 
-> Revisão em 2026-12-26T12:02:49Z
+> Revisão em 2026-12-26T12:55:08Z
 
 | Tipo | Destino e nome | Conteúdo |
 | --- | --- | --- |
-| Contrato mantido | `architecture/`, `features/`, `components/`, `policies/` ou `usage/` | Responsabilidade, regra, limite, falha esperada, código e teste. |
+| Contrato mantido | `architecture/`, `features/`, `components/`, `i18n/`, `policies/` ou `usage/` | Responsabilidade, regra, limite, falha esperada, código e teste. |
 | Integração | `integrations/INTEGRATION-assunto.md` | Autorização, dados, entrada, saída, repetição e diagnóstico. |
 | Procedimento | `development/GUIDE-assunto.md`, `operations/RUNBOOK-assunto.md` | Condições, passos, critério de parada e recuperação. |
 | Proposta | `rfc/RFC-assunto.md` | Alternativas e decisão em aberto. Registre o que Felipe decidiu antes de promover a regra. |

@@ -14,7 +14,9 @@
 
 ## Progresso e limites
 
-O trabalho inicial inclui conciliação do histórico, preparação de vínculos e verificação isolada de permissões e transporte. A mudança de um endpoint só conta como concluída quando a consulta chegar ao destino correto. O [procedimento de troca](../operations/RUNBOOK-release.md) define o que conferir.
+Consulte o [registro da entrega de 26 de dezembro](../activities/ACTIVITY-20261226-channels.md). O ChatGPT conectado passou a consultar o destino. O teste verificou o calendário por marca e as automações pausadas. Os canais de Instagram responderam às consultas de mídia e inscrição. A caixa autorizada do NeuralTalk respondeu à listagem de destinos.
+
+O aceite de leitura não abrange publicação nem resposta a clientes. A equivalência completa do catálogo de ferramentas do conector antigo continua em aberto. Ainda há mídias históricas sem original recuperável e integrações sujeitas a liberação externa. O [procedimento de troca](../operations/RUNBOOK-release.md) define o que conferir em uma nova etapa.
 
 Permanecem fora desta etapa o TikTok, o SSO individual, disparos reais e o desligamento do serviço anterior. As regras importadas continuam pausadas. Uma conexão que depende de autorização ou cota externa deve permanecer identificada como pendente. Mantenha a lista de arquivos irrecuperáveis e os identificadores de contas em registro privado.
 

@@ -1,4 +1,5 @@
-// Only main and media are polled, including when the channel socket is mounted.
+// Isolate main and media from clipping and social provider queues.
+// Temporal can also register the standard email activity queues.
 "use strict";
 const { hostname, pathname } = new URL(process.env.DATABASE_URL);
 const env = process.env;

@@ -20,13 +20,13 @@ Documentação do produto e do trabalho de **Felipe** com a **Mali** (`hermes-ag
 
 ## Engenharia e decisões
 
-> Revisão em 2026-12-26T12:01:54Z
+> Revisão em 2026-12-26T12:55:08Z
 
 | Etapa | Fonte mantida |
 | --- | --- |
 | Entender os limites do produto | [Glossário](GLOSSARY-project-terminology.md), [arquitetura](architecture/README.md) e [componentes](components/README.md) |
 | Passar um pedido para a Mali | [Instruções do projeto](../AGENTS.md), [fluxo de trabalho](development/WORKFLOW-felipe-mali.md) e [modelos](templates/README.md) |
-| Desenvolver e testar | [Guia de engenharia](usage/engineering.md), [políticas](policies/README.md) e [atualizações de origem](development/GUIDE-upstream.md) |
+| Desenvolver e testar | [Guia de engenharia](usage/engineering.md), [traduções](i18n/README.md), [políticas](policies/README.md) e [atualizações de origem](development/GUIDE-upstream.md) |
 | Revisar | [Entrada de revisão](REVIEW.md) e [análise de mudanças](development/GUIDE-pull-request-analysis.md) |
 | Entregar e recuperar | [Autorização](policies/integration-and-release.md) e [operação por etapas](operations/RUNBOOK-release.md) |
 | Encontrar material herdado | [Catálogo do repositório](catalog/README.md) e [registros de trabalho](catalog/records.md) |

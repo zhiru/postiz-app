@@ -34,6 +34,10 @@ Exemplo de pedido — “Na marca Azul, liste os rascunhos desta semana em horá
 
 ## Verificar
 
-> Revisão em 2026-12-26T12:05:32Z
+> Revisão em 2026-12-26T12:55:08Z
+
+A versão de 26 de dezembro de 2026 do [estúdio](../../libraries/nestjs-libraries/src/chat/studio.tools.ts) expôs 18 ferramentas. Elas permitem consultar marcas, canais, calendário, métricas e automações, carregar mídia, validar peças e trabalhar em rascunhos. A presença do nome de uma ferramenta no cliente pode refletir uma descoberta anterior. Consulte o servidor atual e teste o escopo antes de concluir que existe equivalência com a instalação antiga.
+
+Para a versão de protocolo `2026-07-28`, preserve os cabeçalhos `MCP-Protocol-Version`, `Mcp-Method` e `Mcp-Name` enviados pelo cliente. O [gateway](../../ops/mali-pilot/studio-mcp.cjs) encaminha esses valores nas chamadas RPC. Se a descoberta funcionar e a chamada falhar, veja a [investigação com os dois formatos de requisição](../investigation/INVESTIGATION-20261226-mcp.md).
 
 Confira a [autorização](../../libraries/nestjs-libraries/src/chat/studio.grant.ts), as [ferramentas](../../libraries/nestjs-libraries/src/chat/studio.tools.ts), os [uploads](../../libraries/nestjs-libraries/src/chat/studio.upload.ts), as [métricas](../../libraries/nestjs-libraries/src/chat/studio.analytics.ts) e o [ensaio isolado](../../ops/mali-pilot/verify-mcp.cjs). Em serviço, use apenas consultas autorizadas. Uma resposta HTTP de descoberta não comprova acesso a uma marca.
