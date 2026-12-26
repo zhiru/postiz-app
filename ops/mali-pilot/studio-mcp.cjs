@@ -36,15 +36,19 @@ async function forwardMachine(
   };
   const ip = req.headers['x-forwarded-for'];
   if (typeof ip === 'string' && isIP(ip)) headers['x-forwarded-for'] = ip;
-  if (rpc && req.headers['mcp-method'] === 'subscriptions/listen')
-    headers['mcp-method'] = 'subscriptions/listen';
+  // Modern MCP checks the method and tool name against the request body.
+  // Preserve the client's values so mismatches are rejected by the SDK.
+  if (rpc) {
+    for (const key of ['mcp-protocol-version', 'mcp-method', 'mcp-name']) {
+      const value = req.headers[key];
+      if (value !== undefined) headers[key] = value;
+    }
+  }
   const bearer = req.headers.authorization;
   if (rpc && bearer) {
     if (!/^Bearer pos_[a-z0-9_-]{32,128}$/i.test(bearer)) return send(res, 401);
     headers.authorization = bearer;
   }
-  if (rpc && req.headers['mcp-protocol-version'])
-    headers['mcp-protocol-version'] = req.headers['mcp-protocol-version'];
   if (
     endpoint === 'oauth/token' &&
     bearer &&

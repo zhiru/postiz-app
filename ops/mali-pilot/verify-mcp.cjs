@@ -297,6 +297,55 @@ async function run() {
       (await use('integrationSchema', { integrationId: ca.id })).output,
       'scoped',
     );
+    // The current ChatGPT client sends per-request metadata instead of
+    // relying on the older initialize handshake. The SDK checks both headers.
+    const modern = async (method, name) => {
+      const version = '2026-07-28';
+      const params = {
+        name: 'integrationList',
+        arguments: { group: b.id },
+        _meta: {
+          'io.modelcontextprotocol/protocolVersion': version,
+          'io.modelcontextprotocol/clientCapabilities': {},
+          'io.modelcontextprotocol/clientInfo': {
+            name: 'fixture',
+            version: '2.0',
+          },
+        },
+      };
+      const reply = await realFetch(root + path, {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer ' + token,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'MCP-Protocol-Version': version,
+          'Mcp-Method': method,
+          'Mcp-Name': name,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params,
+        }),
+      });
+      const raw = await reply.text();
+      const message = JSON.parse(
+        raw.startsWith('{')
+          ? raw
+          : raw
+              .split('\n')
+              .find((line) => line.startsWith('data:'))
+              .slice(5),
+      );
+      return { code: reply.status, ...message };
+    };
+    const readModern = await modern('tools/call', 'integrationList');
+    assert.equal(readModern.code, 200, readModern.error?.message);
+    assert.equal(readModern.result.structuredContent.output[0].id, ca.id);
+    assert.equal((await modern('tools/list', 'integrationList')).code, 400);
+    assert.equal((await modern('tools/call', 'groupList')).code, 400);
     const item = {
       integrationId: ca.id,
       type: 'draft',
