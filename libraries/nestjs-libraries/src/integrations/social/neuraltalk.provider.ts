@@ -1,3 +1,5 @@
+import { channelRequest, liveChannels } from '../channel.transport';
+import { localAttachment } from '../neuraltalk.attachment';
 import { neuralTalkSimulationCredentials, neuralTalkSimulationResponse } from '../neuraltalk.simulation';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
@@ -165,14 +167,18 @@ export class NeuralTalkProvider
       }
       return neuralTalkSimulationResponse(path, init);
     }
-    if (!(await isSafePublicHttpsUrl(auth.baseUrl)))
+    const local = liveChannels();
+    if (local ? auth.baseUrl !== 'https://chat.neuraltalk.com.br' :
+        auth.apiToken.startsWith('studio-') || !(await isSafePublicHttpsUrl(auth.baseUrl)))
       throw this.rejected(
         'NeuralTalk must use a reachable public HTTPS address.'
       );
     const mutation = !!init.method && init.method !== 'GET';
     let response: Response;
     try {
-      response = await ssrfSafeFetch(auth.baseUrl + path, {
+      response = local ? await channelRequest(auth.apiToken, path, {
+        ...init, signal: AbortSignal.timeout(mutation ? 120000 : 30000)
+      }) : await ssrfSafeFetch(auth.baseUrl + path, {
         ...init,
         redirect: 'error',
         signal: AbortSignal.timeout(mutation ? 120000 : 30000),
@@ -565,6 +571,10 @@ export class NeuralTalkProvider
     const boundary = `MaliPosts-${randomUUID()}`;
     // Stream media without sending the NeuralTalk credential to storage hosts.
     for (const item of media) {
+      if (liveChannels()) {
+        await localAttachment(item.path, MAX_MEDIA_BYTES, true);
+        continue;
+      }
       if (!(await isSafePublicHttpsUrl(item.path)))
         throw this.rejected(
           'A media URL is unavailable for NeuralTalk upload.'
@@ -578,7 +588,8 @@ export class NeuralTalkProvider
           }\r\n`
         );
       for (let index = 0; index < media.length; index++) {
-        const response = await ssrfSafeFetch(media[index].path, {
+        const response = liveChannels() ? await localAttachment(media[index].path, MAX_MEDIA_BYTES)
+          : await ssrfSafeFetch(media[index].path, {
           redirect: 'error',
           signal: AbortSignal.timeout(120000),
         });

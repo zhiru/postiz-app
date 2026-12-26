@@ -103,6 +103,12 @@ async function start() {
     const documentBody = json({ limit: '2mb' });
     app.use('/studio/brand', (req: any, res: any, next: any) => documentBody(req, res, next));
   }
+  if (process.env.MALI_LIVE_CHANNELS === 'true') {
+    const signed = json({ limit: '1mb', verify: (req, _res, bytes) => {
+      Object.assign(req, { rawBody: bytes });
+    } });
+    app.use('/public/ig-webhook', (req: any, res: any, next: any) => signed(req, res, next));
+  }
   app.use('/public/automations', automationsRawBody);
 
   app.use(cookieParser());

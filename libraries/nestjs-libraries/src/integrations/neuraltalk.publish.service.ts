@@ -1,3 +1,5 @@
+import { liveChannels } from './channel.transport';
+import { localAttachment } from './neuraltalk.attachment';
 import { NeuralTalkDeliveryService } from './neuraltalk.delivery.service';
 import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../database/prisma/prisma.service';
@@ -63,17 +65,30 @@ export class NeuralTalkPublishService {
 
   async enqueue(organizationId: string, profileId: string, channelId: string, dto: NeuralTalkPublishDto) {
     await this.channel(organizationId, profileId, channelId);
+    const live = liveChannels();
+    if (live && dto.confirmDelivery !== true)
+      throw new BadRequestException('Confirme os destinatários e o envio real no NeuralTalk.');
     const ids = dto.mediaIds || [];
     const media = ids.length ? await this.media(organizationId, profileId, ids) : [];
     if (ids.length !== media.length || (!dto.content.trim() && !media.length)) {
       throw new BadRequestException('Provide a message or media from this profile');
     }
+    if (live) {
+      for (const file of media) {
+        const url = new URL(file.path, process.env.FRONTEND_URL).href;
+        await localAttachment(url, 50 * 1024 * 1024, true).catch(() => {
+          throw new BadRequestException('Anexo indisponível ou maior que 50 MB.');
+        });
+      }
+    }
     const date = dto.publishAt ? new Date(dto.publishAt) : undefined;
+    if (live && date && !(date.getTime() > Date.now()))
+      throw new BadRequestException('Escolha um horário futuro.');
     if (date && Math.abs(date.getTime() - Date.now()) > 365 * 86400_000) {
       throw new BadRequestException('Choose a date within one year');
     }
     const postId = dto.requestId;
-    const settings = JSON.stringify({ targets: dto.targets, mediaIds: ids, publishAt: dto.publishAt ?? null });
+    const settings = JSON.stringify({ targets: dto.targets, mediaIds: ids, publishAt: dto.publishAt ?? null, ...(live && { confirmDelivery: true }) });
     await this.db.post.createMany({
       data: {
         id: postId, organizationId, profileId, integrationId: channelId, state: 'QUEUE',
@@ -117,6 +132,8 @@ export class NeuralTalkPublishService {
     try {
       const channel = await this.channel(organizationId, profileId, post.integrationId);
       const settings = JSON.parse(post.settings || '{}');
+      if (liveChannels() && settings.confirmDelivery !== true)
+        throw new NeuralTalkDeliveryError('rejected');
       const valid = await this.provider.checkValidity([[]], settings);
       if (valid !== true) throw new NeuralTalkDeliveryError('rejected', valid);
       const deliveries = await this.receipts.accepted({ ...scope, integrationId: channel.id }, settings.targets);

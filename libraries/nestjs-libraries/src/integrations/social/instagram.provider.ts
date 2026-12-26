@@ -1,3 +1,4 @@
+import { channelRequest, instagramRequest, liveChannels } from '../channel.transport';
 import { ssrfSafeFetch } from '../../dtos/webhooks/ssrf.safe.dispatcher';
 import { CommentAutomationDeliveryError } from './social.integrations.interface';
 import type { InstagramDmButton } from './instagram-dm-button.type';
@@ -2621,6 +2622,7 @@ export class InstagramProvider
     accessToken: string,
     type = 'graph.facebook.com'
   ): Promise<string> {
+    if (liveChannels()) return this.commentMutationUrl(type, 'me/messages');
     try {
       const response = await ssrfSafeFetch(
         this.commentMutationUrl(type, 'me'),
@@ -2865,11 +2867,9 @@ export class InstagramProvider
     const initialFields = supportsBoostField ? withBoost : baseFields;
 
     const tryFetch = async (fields: string) => {
-      const response = await fetch(
-        `${metaGraphUrl(
-          type
-        )}/${mediaId}?fields=${fields}&access_token=${accessToken}`
-      );
+      const response = liveChannels()
+        ? await channelRequest(accessToken, '/ig/' + encodeURIComponent(mediaId) + '/metadata')
+        : await fetch(`${metaGraphUrl(type)}/${mediaId}?fields=${fields}&access_token=${accessToken}`);
       const body = await response.json();
       return { response, body };
     };
@@ -2935,7 +2935,7 @@ export class InstagramProvider
         access_token: userToken || pageToken,
         ...(after ? { after } : {}),
       });
-      const response = await ssrfSafeFetch(
+      const response = await instagramRequest(accessToken,
         `${metaGraphUrl(type)}/${encodeURIComponent(
           igAccountId
         )}/media?${params}`,
@@ -3008,7 +3008,7 @@ export class InstagramProvider
       const stories: any[] = [];
       const seen = new Set<string>();
       for (let page = 0; page < 20; page++) {
-        const response = await ssrfSafeFetch(
+        const response = await instagramRequest(accessToken,
           `${metaGraphUrl(type)}/${encodeURIComponent(
             igAccountId
           )}/stories?${params}`,
@@ -3071,7 +3071,7 @@ export class InstagramProvider
   ): Promise<Record<string, string>> {
     try {
       // Meta has no idempotency key: a timeout or malformed success must never be retried.
-      const response = await ssrfSafeFetch(url, {
+      const response = await instagramRequest(token, url, {
         method: 'POST',
         headers: {
           Authorization: 'Bearer ' + token.split('___')[0],

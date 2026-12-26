@@ -18,6 +18,7 @@ const reviewers = require("./reviewers.cjs");
 const publicInfo = require("./public-info.cjs");
 const robots = readFileSync(join(__dirname, "robots.txt"), "utf8");
 const production = process.env.MALI_PRODUCTION === "true";
+const mcp = production && process.env.MALI_STUDIO_MCP === "true" ? require("./studio-mcp.cjs") : null;
 const login = readFileSync(join(__dirname, "login.html"), "utf8")
   .replace("<!--mode-title-->", production ? "" : " · Homologação")
   .replace("<!--mode-tag-->", production ? "" : "<small>Homologação</small>")
@@ -276,7 +277,7 @@ async function media(req, res, file) {
 const gates = {
   // A cached workspace tab may not yet send a brand. Never turn that into
   // a read or a draft for the default brand. Profile discovery stays global.
-  needsBrand: /^\/api\/(?:studio\/(?:stories|instagram)|analytics|integrations|posts|sets|signatures|media|autopost|webhooks|notifications)(?:\/|$)/,
+  needsBrand: /^\/api\/(?:flows|automations|studio\/(?:stories|instagram)|analytics|integrations|posts|sets|signatures|media|autopost|webhooks|notifications)(?:\/|$)/,
   read: /^\/api\/(?:studio|profiles|flows|automations|analytics|integrations|pilot-reviews|posts|sets|signatures|media|settings|notifications|announcements|autopost|webhooks|clipping|billing|approved-apps|oauth-app|third-party|user)(?:\/|$)/,
   write:
     /^\/api\/(?:studio\/(?:stories|instagram|reviews|brand|control|social|credentials|rules|repost(?:\/[\w-]+)?)|profiles(?:\/[a-z0-9-]+(?:\/members(?:\/[a-z0-9-]+)?)?)?|posts(?:\/(?:valid|credits|separate-posts|tags(?:\/[\w-]+)?|comments(?:\/[\w-]+(?:\/resolve)?)?|[\w-]+(?:\/(?:comments|repeat|date|status))?))?|pilot-reviews\/[\w-]+\/review-comments|signatures(?:\/[\w-]+)?|sets(?:\/[\w-]+)?|media\/(?:upload-server|upload-simple|information|[\w-]+)|flows(?:\/[\w-]+(?:\/(?:canvas|quick-update|status))?)?|automations(?:\/[\w-]+(?:\/activate)?)?|integrations\/(?:neuraltalk\/(?:simulation|channels\/[\w-]+\/publications)|[\w-]+\/(?:time|nickname|custom-name|customer-name|group))|user\/(?:personal|timezone|email-notifications|review-ask|product-news)|notifications(?:\/[\w-]+)?)\/?$/i,
@@ -304,6 +305,8 @@ function readCookie(req, key) {
     ?.slice(key.length + 1);
 }
 function targetAfterLogin(url) {
+  const consent = mcp?.consentTarget(url);
+  if (consent) return consent;
   const area = (url.searchParams.get("ir") || url.pathname.slice(1)).match(
     /^marca(?:[/-](revisao|persona|repost|instagram|comentarios|relatorios|publicacoes|credenciais|equipe|canais|status))?\/?$/,
   );
@@ -345,6 +348,7 @@ function targetAfterLogin(url) {
 }
 function loginQuery(url) {
   const target = targetAfterLogin(url);
+  if (target.startsWith("/oauth/authorize?")) return "?ir=oauth&" + target.split("?")[1];
   if (target.startsWith("/piloto?marca=")) return "?ir=piloto&" + target.slice(8);
   if (target.startsWith("/piloto?post=")) return target.slice(7);
   if (target.startsWith("/marca/"))
@@ -707,6 +711,45 @@ async function serve(req, res) {
   const path = url.pathname;
   if (url.origin !== origin || /%(?:2f|5c|2e|25|00)/i.test(path))
     return send(res, 400);
+  if (production && process.env.MALI_LIVE_CHANNELS === "true" && path === "/api/public/ig-webhook") {
+    if (req.url !== path || req.method !== "POST") return send(res, 405);
+    const signature = req.headers["x-hub-signature-256"];
+    if (!/^sha256=[0-9a-f]{64}$/.test(signature || "") ||
+        req.headers["content-type"]?.split(";")[0].trim() !== "application/json")
+      return send(res, 403);
+    // Keep the exact signed bytes. Never forward the user's cookies or tenant headers.
+    const reply = await fetch("http://backend:3000/public/ig-webhook", {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(12000),
+      headers: { "content-type": "application/json", "x-hub-signature-256": signature },
+      body: await collect(req, 1024 * 1024),
+    });
+    await reply.body?.cancel();
+    return send(res, reply.status);
+  }
+  if (mcp && /^\/api\/studio-transfer\/mu_[0-9a-f]{64}$/.test(path)) {
+    const ticket = req.headers["x-postiz-upload-ticket"];
+    const type = req.headers["content-type"];
+    const length = Number(req.headers["content-length"]);
+    if (req.method !== "POST" || req.url !== path || req.headers.origin ||
+        !/^multipart\/form-data; *boundary=/.test(type || "") ||
+        !/^[0-9a-f]{64}$/.test(ticket || "") || !Number.isSafeInteger(length) ||
+        length < 1 || length > 101 * 1024 * 1024) return send(res, 400);
+    const response = await fetch("http://backend:3000" + path.slice(4), {
+      body: req, duplex: "half", method: "POST", redirect: "error",
+      headers: { "x-postiz-upload-ticket": ticket, "content-type": type, "content-length": String(length) },
+      signal: AbortSignal.timeout(180000),
+    });
+    res.setHeader("Cache-Control", "no-store");
+    if (!response.ok) {
+      await response.body?.cancel();
+      return send(res, 400);
+    }
+    return send(res, 200, await response.text(), "application/json");
+  }
+  const endpoint = mcp?.machinePath(path);
+  if (endpoint && req.url === path) {
+    return mcp.forwardMachine(req, res, endpoint, { collect, send });
+  }
   if (sso && path === sso.callback) {
     res.setHeader("Referrer-Policy", "no-referrer");
     if (req.method !== "POST" || req.headers.origin !== sso.endpoint || url.search ||
@@ -815,6 +858,12 @@ async function serve(req, res) {
       path.startsWith("/p/"))
   )
     return redirect(res, requestedTarget);
+  if (mcp && ((read && path === "/oauth/authorize") ||
+      ((read || req.method === "POST") && path === "/api/oauth/authorize") ||
+      (req.method === "DELETE" && /^\/api\/user\/approved-apps\/[\w-]{1,90}$/.test(path)))) {
+    res.setHeader("Referrer-Policy", "no-referrer");
+    return forward(req, res, url, api, session);
+  }
   if (read && path === "/comparativo") return redirect(res, "/comparativo/");
   if (read && path === "/comparativo/") {
     return send(
@@ -852,6 +901,8 @@ async function serve(req, res) {
         (!production || path !== "/api/studio/stories" ||
           (!read && (req.method !== "POST" || url.search)))) return refuse(res);
     if (
+      (production && process.env.MALI_LIVE_CHANNELS === "true" &&
+        /^\/api\/integrations\/neuraltalk\/simulation\/?$/i.test(path)) ||
       gates.blocked.test(path) ||
       (gates.needsBrand.test(path) && path !== "/api/notifications/stream" && !req.headers.showprofile) ||
       !(read ? gates.read : gates.write).test(path)

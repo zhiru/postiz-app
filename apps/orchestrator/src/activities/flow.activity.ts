@@ -1,3 +1,4 @@
+import { liveChannels } from '@gitroom/nestjs-libraries/integrations/channel.transport';
 import {
   FlowMessageService,
   FlowSequenceMessage,
@@ -233,6 +234,13 @@ export class FlowActivity {
           message
         );
         await this.requireActiveFlow(flowId, true);
+        if (liveChannels()) {
+          if (integration.disabled || integration.deletedAt || integration.inBetweenSteps)
+            throw new Error('Instagram channel unavailable');
+          return this._instagramMessagingService.sendDmWithToken({
+            token: this.decryptToken(integration).token, recipientIgsid: igScopedUserId, message: text, button,
+          });
+        }
         // Messaging uses a token configured in Settings > Credenciais (Meta
         // System User Token or per-account IG User Token), NOT the integration
         // token used for posting. The service resolves the right token, does
@@ -270,7 +278,7 @@ export class FlowActivity {
     // Credenciais) sobre Page Access Token, ja que is_user_follow_business
     // so tem Standard Access em graph.instagram.com.
     let follows: boolean | null;
-    if (source === 'comment' && integration.token) {
+    if ((source === 'comment' || liveChannels()) && integration.token) {
       this.decryptToken(integration);
       const route = await this.resolveIgRoute(integration);
       follows = await this._instagramMessagingService.isFollowingByToken(

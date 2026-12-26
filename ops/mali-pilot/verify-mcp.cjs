@@ -1,0 +1,611 @@
+'use strict';
+const assert = require('node:assert/strict'),
+  crypto = require('node:crypto');
+const { randomUUID } = crypto,
+  requestid = randomUUID();
+// Run from the repository root in a disposable database after building the backend.
+const fs = require('node:fs'),
+  tmp = require('node:os').tmpdir();
+const dbUrl = new URL(process.env.DATABASE_URL);
+assert.equal(process.env.MALI_FIXTURE_ONLY, 'true');
+assert.equal(dbUrl.protocol, 'postgresql:');
+assert.equal(dbUrl.hostname, 'localhost');
+assert.match(dbUrl.pathname, /^\/[a-z0-9_]+_test$/);
+assert(
+  [...dbUrl.searchParams.keys()].every(
+    (k) => k === 'host' && dbUrl.searchParams.get(k).startsWith('/'),
+  ),
+);
+const out = fs.mkdtempSync(tmp + '/studio-mcp-');
+Object.assign(process.env, {
+  STORAGE_PROVIDER: 'local',
+  UPLOAD_DIRECTORY: out,
+  UPLOAD_TMP_DIR: out,
+});
+const origin = 'https://example.invalid',
+  callback = origin + '/callback';
+Object.assign(process.env, {
+  MALI_STUDIO_LOCAL: 'true',
+  MALI_PRODUCTION: 'true',
+  MALI_PILOT: 'false',
+  MALI_STUDIO_MCP: 'true',
+  PILOT_DB: 'postqueen_qa',
+  PILOT_ORIGIN: origin,
+  PILOT_PROFILE: randomUUID(),
+  PILOT_REVIEWERS: 'alice,bob',
+  FRONTEND_URL: origin,
+  NEXT_PUBLIC_BACKEND_URL: origin + '/api',
+  JWT_SECRET: randomUUID() + randomUUID(),
+  ENCRYPTION_KEY: crypto.randomBytes(32).toString('hex'),
+});
+require('reflect-metadata');
+const base = process.cwd() + '/apps/backend/dist/',
+  n = base + 'libraries/nestjs-libraries/src/',
+  dir = n + 'database/prisma/';
+const { PrismaService } = require(dir + 'prisma.service.js');
+const db = new PrismaService(),
+  wrapper = { model: db };
+const load = (file, name) =>
+  new (require(dir + file + '.repository')[name + 'Repository'])(
+    ...Array(14).fill(wrapper),
+  );
+const oauth = new (require(dir + 'oauth/oauth.service').OAuthService)(
+  load('oauth/oauth', 'OAuth'),
+  {},
+  load('organizations/organization', 'Organization'),
+);
+const { startMcp } = require(n + 'chat/start.mcp');
+const { studioGrant, importedGrantId } = require(n + 'chat/studio.grant');
+const app = require('express')();
+const { createTool } = require('@mastra/core/tools');
+const { z } = require('zod');
+const unsafe = createTool({
+  id: 'deletePostTool',
+  description: 'Must never reach the studio',
+  inputSchema: z.object({}),
+  execute: async () => assert.fail('unexpected tool'),
+});
+const schema = createTool({
+  id: 'integrationSchema',
+  description: 'Channel fixture',
+  inputSchema: z.object({ integrationId: z.string() }),
+  outputSchema: z.object({ output: z.string() }),
+  execute: async () => ({ output: 'scoped' }),
+});
+const overrides = {
+  PrismaService: db,
+  OAuthService: oauth,
+  MastraService: {
+    mastra: async () => ({
+      getAgent: () => ({
+        getDescription: () => 'test',
+        listTools: async () => ({
+          deletePostTool: unsafe,
+          integrationSchema: schema,
+        }),
+      }),
+    }),
+  },
+  LoadToolsService: { loadTools: async () => ({}) },
+};
+const http = require('http'),
+  { once } = require('events');
+async function run() {
+  const org = await db.organization.create({ data: { name: 'Testing' } }),
+    oid = org.id;
+  const other = await db.organization.create({
+    data: { name: 'Testing Other' },
+  });
+  const b = await db.profile.create({
+    data: { organizationId: oid, name: 'Scope', slug: 'scope' },
+  });
+  const otherb = await db.profile.create({
+    data: { organizationId: other.id, name: 'Other', slug: 'elsewhere' },
+  });
+  const u = await db.user.create({
+    data: {
+      providerName: 'LOCAL',
+      activated: true,
+      timezone: 0,
+      email: requestid + '@example.invalid',
+    },
+  });
+  const uo = await db.userOrganization.create({
+    data: { userId: u.id, organizationId: oid, role: 'ADMIN' },
+  });
+  const membership = await db.profileMember.create({
+    data: { profileId: b.id, userId: u.id, role: 'OWNER' },
+  });
+  const mk = (profile) =>
+    db.integration.create({
+      data: {
+        organizationId: profile.organizationId,
+        profileId: profile.id,
+        name: 'ig channel',
+        providerIdentifier: 'instagram',
+        internalId: randomUUID(),
+        type: 'social',
+        postingTimes: '[]',
+        token: 'not-for-export',
+      },
+    });
+  const ca = await mk(b),
+    cb = await mk(otherb);
+  const reg = await oauth.registerDynamicClient({
+    client_name: 'Fixture',
+    redirect_uris: [callback],
+    token_endpoint_auth_method: 'none',
+  });
+  const appId = reg.client_id,
+    verifier = 'X'.repeat(48),
+    challenge = crypto
+      .createHash('sha256')
+      .update(verifier)
+      .digest('base64url');
+  const pkce = {
+    codeChallenge: challenge,
+    codeChallengeMethod: 'S256',
+    redirectUri: callback,
+  };
+  const client = await oauth.validateAuthorizationRequest(appId, pkce);
+  const code = await oauth.createAuthorizationCode(client.id, u.id, oid, pkce);
+  const token = (
+    await oauth.exchangeCodeForToken(code, appId, undefined, verifier, callback)
+  ).access_token;
+  assert.ok(token.startsWith('pos_'));
+  await assert.rejects(
+    oauth.exchangeCodeForToken(code, appId, undefined, verifier, callback),
+  );
+  const grant = await oauth.getOrgByOAuthToken(token);
+  assert.ok(grant);
+  let checks = 0;
+  const migrated = { ...grant, id: importedGrantId(grant.accessToken) };
+  assert.equal(
+    await studioGrant(db, migrated, token, async () => {
+      checks++;
+      return false;
+    }),
+    false,
+  );
+  assert.equal(
+    await studioGrant(db, migrated, token, async () => {
+      checks++;
+      return true;
+    }),
+    true,
+  );
+  assert.equal(
+    await studioGrant(db, grant, token, async () => {
+      checks++;
+      return false;
+    }),
+    true,
+  );
+  assert.equal(checks, 2);
+  console.log('PKCE, single use and legacy revocations OK');
+  const host = {
+    get: (t) => overrides[t.name] || {},
+    use: (...args) => app.use(...args),
+  };
+  for (const name of ['MALI_PILOT', 'MALI_PRODUCTION', 'MALI_STUDIO_LOCAL']) {
+    const before = process.env[name];
+    delete process.env[name];
+    await assert.rejects(startMcp(host), /Incomplete studio MCP configuration/);
+    process.env[name] = before;
+  }
+  await startMcp(host);
+  const target = app.listen(0, '127.0.0.1');
+  await once(target, 'listening');
+  let gateway;
+  const realFetch = global.fetch,
+    listen = http.Server.prototype.listen;
+  try {
+    const back = 'http://127.0.0.1:' + target.address().port;
+    global.fetch = async (url, init) => {
+      assert.ok(String(url).startsWith('http://backend:3000/'));
+      assert(!init.headers.cookie);
+      return realFetch(
+        back + String(url).slice('http://backend:3000'.length),
+        init,
+      );
+    };
+    http.Server.prototype.listen = function () {
+      gateway = this;
+      return listen.call(this, 0, '127.0.0.1');
+    };
+    require(process.cwd() + '/ops/mali-pilot/gateway.cjs');
+    await once(gateway, 'listening');
+    http.Server.prototype.listen = listen;
+    const root = 'http://127.0.0.1:' + gateway.address().port;
+    const path = '/mcp-oauth-dynamic';
+    const meta = await realFetch(
+      root + '/.well-known/oauth-authorization-server' + path,
+    );
+    assert.equal(meta.status, 200);
+    const { issuer, token_endpoint } = await meta.json();
+    assert.equal(issuer, origin + path);
+    assert.equal(token_endpoint, origin + '/api/oauth/token');
+    const no = await realFetch(root + path);
+    assert.equal(no.status, 401);
+    assert.ok(
+      no.headers
+        .get('www-authenticate')
+        .includes(origin + '/.well-known/oauth-protected-resource' + path),
+    );
+    const consent = await realFetch(
+      root +
+        '/oauth/authorize?client_id=' +
+        appId +
+        '&response_type=code&state=one',
+      { redirect: 'manual' },
+    );
+    assert.equal(consent.status, 303);
+    assert.ok(consent.headers.get('location').includes('ir=oauth&'));
+    const call = async (method, params = {}, status = 200) => {
+      const reply = await realFetch(root + path, {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer ' + token,
+          'content-type': 'application/json',
+          cookie: 'nothing=private',
+          accept: 'application/json, text/event-stream',
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      });
+      const data = await reply.text();
+      assert.equal(
+        reply.status,
+        status,
+        'response ' + reply.status + ' ' + data.slice(0, 112),
+      );
+      if (status !== 200) return;
+      const rpc = JSON.parse(
+        data.startsWith('{')
+          ? data
+          : data
+              .split('\n')
+              .find((x) => x.startsWith('data:'))
+              .slice(5),
+      );
+      if (rpc.error)
+        throw Error('RPC refused ' + JSON.stringify(rpc.error).slice(0, 270));
+      assert(!JSON.stringify(rpc.result).includes('not-for-export'));
+      return rpc.result;
+    };
+    const use = async (name, args = {}) => {
+      const r = await call('tools/call', { name, arguments: args });
+      if (r.isError)
+        throw Error(name + ' ' + JSON.stringify(r.content).slice(0, 280));
+      return r.structuredContent || JSON.parse(r.content[0].text);
+    };
+    await call('initialize', {
+      protocolVersion: '2025-03-26',
+      capabilities: {},
+      clientInfo: { name: 'fixture', version: '1.0' },
+    });
+    const names = (await call('tools/list')).tools.map((x) => x.name);
+    console.log('Tools', names);
+    assert.ok(names.includes('integrationList'));
+    assert(!names.includes('deletePostTool'));
+    assert.equal((await use('integrationList')).output.length, 1);
+    assert.equal(
+      (await use('integrationList', { group: otherb.id })).output.length,
+      0,
+    );
+    assert.equal((await use('groupList')).output[0].id, b.id);
+    assert.equal(
+      (await use('integrationSchema', { integrationId: ca.id })).output,
+      'scoped',
+    );
+    const item = {
+      integrationId: ca.id,
+      type: 'draft',
+      date: '2026-12-25T12:00:00Z',
+      postsAndComments: [{ content: 'Fixture only', attachments: [] }],
+      settings: [],
+      shortLink: false,
+    };
+    const body = { idempotencyKey: requestid, socialPost: [item] };
+    const create = async (body) => use('integrationSchedulePostTool', body);
+    const base64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=';
+    const file = Buffer.from(base64, 'base64');
+    const upload = {
+      filename: 'fixture.png',
+      mimeType: 'image/png',
+      idempotencyKey: randomUUID(),
+    };
+    assert(
+      (
+        await use('uploadMediaTool', {
+          ...upload,
+          profileId: otherb.id,
+          base64,
+        })
+      ).error,
+    );
+    const inline = await use('uploadMediaTool', { ...upload, base64 });
+    assert.equal(inline.status, 'ready');
+    assert.equal(
+      (await use('uploadMediaTool', { ...upload, base64 })).id,
+      inline.id,
+    );
+    const ticket = await use('prepareMediaUpload', {
+      ...upload,
+      profileId: b.id,
+      idempotencyKey: randomUUID(),
+      sizeBytes: file.length,
+      sha256: crypto.createHash('sha256').update(file).digest('hex'),
+    });
+    assert.equal(ticket.method, 'POST');
+    const push = (headers, upload = ticket) => {
+      const form = new FormData();
+      form.set('file', new Blob([file], { type: 'image/png' }), 'fixture.png');
+      return realFetch(root + new URL(upload.uploadUrl).pathname, {
+        method: 'POST',
+        headers,
+        body: form,
+      });
+    };
+    assert.equal((await push({})).status, 400);
+    assert.equal((await push(ticket.uploadHeaders)).status, 200);
+    assert.equal((await push(ticket.uploadHeaders)).status, 400);
+    const sent = await use('completeMediaUpload', {
+      uploadId: ticket.uploadId,
+    });
+    assert.equal(sent.status, 'ready');
+    item.postsAndComments[0].attachments = [inline.path, sent.path];
+    const saved = (await create(body)).output;
+    assert.ok(Array.isArray(saved), JSON.stringify(saved));
+    assert.deepEqual((await create(body)).output, saved);
+    assert.equal(
+      await db.media.count({ where: { organizationId: oid, profileId: b.id } }),
+      2,
+    );
+    const otherInput = { ...item, integrationId: cb.id };
+    assert.ok(
+      (
+        await create({
+          ...body,
+          idempotencyKey: randomUUID(),
+          socialPost: [item, otherInput],
+        })
+      ).output.errors,
+    );
+    assert.ok(
+      (await create({ ...body, socialPost: [{ ...item, date: '2026-12-24' }] }))
+        .output.errors,
+    );
+    const immediate = await call('tools/call', {
+      name: 'integrationSchedulePostTool',
+      arguments: { ...body, socialPost: [{ ...item, type: 'now' }] },
+    });
+    assert.ok(immediate.isError || immediate.structuredContent?.output?.errors);
+    assert.equal(
+      (await use('getPostTool', { id: saved[0].postId })).output.state,
+      'DRAFT',
+    );
+    const search = {
+      startDate: '2026-12-01T00:00:00',
+      endDate: '2026-12-31T23:59:59',
+    };
+    assert.equal((await use('postsListTool', search)).output.total, 1);
+    assert.equal(
+      (await use('postsListTool', { ...search, customer: otherb.id })).output
+        .total,
+      0,
+    );
+    assert.equal(
+      await db.post.count({
+        where: { organizationId: oid, state: { not: 'DRAFT' } },
+      }),
+      0,
+    );
+    const current = (await use('getPostTool', { id: saved[0].postId })).output;
+    const change = {
+      id: current.id,
+      version: current.version,
+      content: 'Changed',
+    };
+    const view = await use('validatePostTool', change);
+    assert(view.output.dryRun);
+    assert((await use('updatePostTool', { ...change, dryRun: false })).error);
+    const edit = {
+      ...change,
+      dryRun: false,
+      previewHash: view.output.previewHash,
+    };
+    assert.equal(
+      (await use('updatePostTool', edit)).output.content,
+      change.content,
+    );
+    assert((await use('updatePostTool', edit)).error);
+    assert.equal((await use('analyticsSummaryTool', {})).output.total, 0);
+    const history = await db.post.create({
+      data: {
+        content: 'Historical fixture',
+        publishDate: new Date(),
+        state: 'PUBLISHED',
+        group: randomUUID(),
+        organizationId: oid,
+        profileId: b.id,
+        integrationId: ca.id,
+      },
+    });
+    await db.maliPostMetricSnapshot.create({
+      data: {
+        organizationId: oid,
+        profileId: b.id,
+        postId: history.id,
+        integrationId: ca.id,
+        remoteId: 'mock',
+        scopeKey: b.id,
+        capturedHour: new Date(),
+        source: 'fixture',
+        status: 'OK',
+        metrics: {
+          reactions: 10,
+          comments: 2,
+          reach: 80,
+          unrelated: 'not-for-export',
+        },
+      },
+    });
+    const summary = (await use('analyticsSummaryTool', {})).output;
+    assert.equal(summary.summary.metrics.engagement, 12);
+    assert.equal(summary.summary.metrics.impressions, null);
+    assert.equal(
+      (await use('analyticsPostsTool', { profileId: otherb.id })).output.total,
+      0,
+    );
+    assert.equal(
+      (await use('analyticsPostTool', { id: history.id })).output.history
+        .length,
+      1,
+    );
+    assert.equal(
+      await db.post.count({ where: { organizationId: oid, state: 'QUEUE' } }),
+      0,
+    );
+    const archived = await db.profile.create({
+      data: {
+        organizationId: oid,
+        name: 'Archive',
+        slug: 'archived',
+        deletedAt: new Date(),
+      },
+    });
+    const disabled = await mk(archived);
+    const archivedScope = { organizationId: oid, profileId: archived.id };
+    const oldPost = await db.post.create({
+      data: {
+        ...archivedScope,
+        integrationId: disabled.id,
+        state: 'PUBLISHED',
+        publishDate: new Date(),
+        content: 'not-for-export',
+        group: randomUUID(),
+      },
+    });
+    const oldFile = await db.media.create({
+      data: {
+        ...archivedScope,
+        name: 'not-for-export',
+        path: '/uploads/example.png',
+      },
+    });
+    await db.flow.create({
+      data: {
+        ...archivedScope,
+        integrationId: disabled.id,
+        name: 'not-for-export',
+        status: 'PAUSED',
+      },
+    });
+    assert.equal((await use('integrationList')).output.length, 1);
+    assert.equal(
+      (await use('integrationList', { group: archived.id })).output.length,
+      0,
+    );
+    const refused = await call('tools/call', {
+      name: 'integrationSchema',
+      arguments: { integrationId: disabled.id },
+    });
+    assert(refused.isError || refused.structuredContent?.error);
+    assert.equal(
+      (await use('postsListTool', { ...search, customer: archived.id })).output
+        .total,
+      0,
+    );
+    assert((await use('getPostTool', { id: oldPost.id })).error);
+    assert.equal(
+      (await use('listCommentAutomationsTool', {})).output.length,
+      0,
+    );
+    assert.equal((await use('analyticsPostsTool', {})).output.total, 1);
+    assert((await use('analyticsPostTool', { id: oldPost.id })).error);
+    assert.equal((await use('mediaListTool', {})).output.length, 2);
+    assert((await use('mediaStatusTool', { id: oldFile.id })).error);
+    assert.equal(
+      (await use('mediaStatusTool', { id: sent.id })).status,
+      'ready',
+    );
+    await db.media.update({
+      where: { id: inline.id },
+      data: { deletedAt: new Date() },
+    });
+    assert((await use('uploadMediaTool', { ...upload, base64 })).error);
+    assert(
+      (await use('completeMediaUpload', { uploadId: inline.uploadId })).error,
+    );
+    assert(
+      (
+        await use('prepareMediaUpload', {
+          ...upload,
+          sizeBytes: file.length,
+          sha256: crypto.createHash('sha256').update(file).digest('hex'),
+        })
+      ).error,
+    );
+    const pending = await use('prepareMediaUpload', {
+      ...upload,
+      profileId: b.id,
+      idempotencyKey: randomUUID(),
+      sizeBytes: file.length,
+      sha256: crypto.createHash('sha256').update(file).digest('hex'),
+    });
+    assert(pending.uploadHeaders);
+    const deniedTransfer = async () => {
+      assert.equal((await push(pending.uploadHeaders, pending)).status, 400);
+      assert.equal(
+        await db.media.count({
+          where: { organizationId: oid, profileId: b.id },
+        }),
+        2,
+      );
+    };
+    await db.profileMember.update({
+      where: { id: membership.id },
+      data: { role: 'VIEWER' },
+    });
+    await call('tools/list', {}, 401);
+    await deniedTransfer();
+    await db.profileMember.update({
+      where: { id: membership.id },
+      data: { role: 'OWNER' },
+    });
+    await db.userOrganization.update({
+      where: { id: uo.id },
+      data: { disabled: true },
+    });
+    await call('tools/list', {}, 401);
+    await deniedTransfer();
+    await db.userOrganization.update({
+      where: { id: uo.id },
+      data: { disabled: false },
+    });
+    await db.oAuthAuthorization.update({
+      where: { id: grant.id },
+      data: { revokedAt: new Date() },
+    });
+    await call('tools/list', {}, 401);
+    await deniedTransfer();
+    console.log(
+      'OK HTTP discovery, MCP initialize, tools, read, draft retry, forbidden send, brand, tenant, role, revocation',
+    );
+  } finally {
+    global.fetch = realFetch;
+    http.Server.prototype.listen = listen;
+    gateway?.closeAllConnections();
+    gateway?.close();
+    target.closeAllConnections();
+    target.close();
+  }
+}
+run()
+  .finally(() => fs.rmSync(out, { recursive: true, force: false }))
+  .then(() => process.exit(0))
+  .catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });

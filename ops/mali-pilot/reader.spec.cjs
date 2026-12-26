@@ -465,3 +465,18 @@ test('optional Google public certificates only use the fixed private GET route',
     rmdirSync(dir);
   }
 });
+
+test('zero Business Profile quota requires approval, not a token change or retry', async (t) => {
+  const mock = t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url.includes('oauth2.googleapis.com'))
+      return Response.json({ access_token: 'sample', token_type: 'Bearer' });
+    if (url.includes('userinfo')) return Response.json({ id: account.subject });
+    return Response.json({ error: { details: [{ reason: 'RATE_LIMIT_EXCEEDED',
+      metadata: { quota_limit_value: '0' } }] } }, { status: 429 });
+  });
+  const read = reader([{ ...account, provider: 'googleSetup', location: '123456',
+    clientId: 'sample', clientSecret: 'fixture', refresh: 'refresh' }]);
+  assert.equal((await read(path)).state, 'approval');
+  assert.equal((await read(path)).state, 'approval');
+  assert.equal(mock.mock.callCount(), 3);
+});

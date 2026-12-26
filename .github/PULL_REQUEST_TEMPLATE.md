@@ -1,3 +1,6 @@
+<!-- Mali Posts — see [the delivery guide](../docs/templates/README.md).
+Use sanitized examples only. Record the target, exclusions and proof for the reviewed revision. -->
+
 # What kind of change does this PR introduce?
 
 eg: Bug fix, feature, docs update, ...
@@ -18,3 +21,11 @@ Put a "X" in the boxes below to indicate you have followed the checklist;
 - [ ] I checked that there were no similar issues or PRs already open for this.
 - [ ] This PR fixes just ONE issue
 - [ ] I agree to the Contributor License Agreement that applies to me: [ICLA](https://github.com/GkhanKINAY/postqueen-app/blob/main/ICLA.md) as an individual, or [CCLA](https://github.com/GkhanKINAY/postqueen-app/blob/main/CCLA.md) on behalf of an entity.
+
+## Mali Posts — aceite e evidências
+
+- Pedido, resultado esperado e exclusões
+- Revisão testada, branch de destino e ambiente
+- Resultado por critério, incluindo isolamento por marca e ausência de efeitos não solicitados
+- Verificações simuladas, verificações no destino e limitações
+- Documentos atualizados, risco, retorno e autorização de operação aplicável

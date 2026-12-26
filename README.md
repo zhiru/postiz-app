@@ -1,3 +1,11 @@
+# Mali Posts
+
+**[Documentação do Mali Posts](docs/README.md)** · [Aprovações no celular](docs/usage/approvals.md) · [Fluxo de Felipe e Mali](docs/development/WORKFLOW-felipe-mali.md) · [Migração](docs/plans/PLAN-migration.md)
+
+Esta linha do Mali Posts usa o PostQueen como base. A apresentação a seguir pertence ao projeto de origem. Consulte o mapa acima para as integrações, os limites e os procedimentos da Mali.
+
+---
+
 <p align="center">
   <a href="https://app.postqueen.ai/auth?utm_source=github&utm_medium=readme&utm_campaign=postqueen-app&utm_content=hero-banner">
     <picture>

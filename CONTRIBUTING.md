@@ -1,3 +1,5 @@
+Para trabalhar no **Mali Posts**, consulte o [fluxo de desenvolvimento](docs/development/WORKFLOW-felipe-mali.md) e a [revisão](docs/REVIEW.md). As orientações de contribuição do projeto de origem seguem abaixo.
+
 # Contributing
 
 Contributions are welcome - code, docs, whatever it might be! If this is your first contribution to an Open Source project or you're a core maintainer of multiple projects, your time and interest in contributing to this project is most welcome.

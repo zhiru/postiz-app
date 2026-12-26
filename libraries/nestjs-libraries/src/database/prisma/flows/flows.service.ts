@@ -1,3 +1,4 @@
+import { channelRequest, liveChannels } from '@gitroom/nestjs-libraries/integrations/channel.transport';
 import { FlowExecutionsQueryDto } from '@gitroom/nestjs-libraries/dtos/flows/flow-executions-query.dto';
 import { RedispatchExecutionDto } from '@gitroom/nestjs-libraries/dtos/flows/redispatch-execution.dto';
 import { createHash } from 'crypto';
@@ -216,6 +217,19 @@ export function validateFlowSequence(body: SaveCanvasDto, preparation = false) {
 // Janela de 24h da Meta para trocar mensagens apos interacao do usuario.
 // Usamos 23h para dar margem de seguranca e nao tentar DM expirado.
 const POSTBACK_EXPIRATION_MS = 23 * 60 * 60 * 1000;
+
+export function verifyLiveSubscription(
+  fields: { subscribed?: boolean; messages?: boolean; comments?: boolean } | null,
+  trigger?: string
+) {
+  if (fields?.subscribed !== true || fields.messages !== true) {
+    return { ok: false, subscribed: false, error: 'Confira a conexão e a assinatura de eventos do Instagram.' };
+  }
+  if (trigger === 'comment_on_post' && fields.comments !== true) {
+    return { ok: false, subscribed: false, error: 'Confira a assinatura de comentários do Instagram.' };
+  }
+  return { ok: true, subscribed: true };
+}
 
 @Injectable()
 export class FlowsService {
@@ -438,7 +452,8 @@ export class FlowsService {
 
   async checkIntegrationWebhook(
     orgId: string,
-    integrationId: string
+    integrationId: string,
+    trigger?: string
   ): Promise<{ ok: boolean; error?: string; subscribed?: boolean }> {
     const integration = await this._integrationService.getIntegrationById(
       orgId,
@@ -459,6 +474,18 @@ export class FlowsService {
     }
 
     if (this.usesPreviewInstagram(integration)) return { ok: true, subscribed: true };
+    if (liveChannels()) {
+      // Subscriptions are shared with the support inbox. Only inspect them here.
+      if (!integration.disabled && !integration.deletedAt && !integration.inBetweenSteps) {
+        try {
+          const reply = await channelRequest(integration.token, '/ig/' + integration.internalId + '/subscription');
+          if (reply.ok) return verifyLiveSubscription(await reply.json(), trigger);
+        } catch {
+          // Fail closed if the verified account or the relay is unavailable.
+        }
+      }
+      return verifyLiveSubscription(null);
+    }
 
     const provider = this._integrationManager.getSocialIntegration(
       'instagram'
@@ -817,6 +844,11 @@ export class FlowsService {
         'Enable the new message sequence before using media or reply waits.'
       );
     }
+    if (liveChannels() && flow.status === FlowStatus.ACTIVE) {
+      await this.ensureWebhookSubscription(
+        orgId, flow.integrationId, this.getTriggerType({ nodes: body.nodes as any })
+      );
+    }
     return this._flowsRepository.saveCanvas(
       orgId,
       id,
@@ -892,7 +924,7 @@ export class FlowsService {
       }
 
       // Auto-subscribe to Instagram webhooks when activating
-      await this.ensureWebhookSubscription(orgId, flow.integrationId);
+      await this.ensureWebhookSubscription(orgId, flow.integrationId, this.getTriggerType(flow));
     }
 
     return this._flowsRepository.updateFlowStatus(orgId, id, status, profileId);
@@ -900,8 +932,14 @@ export class FlowsService {
 
   private async ensureWebhookSubscription(
     orgId: string,
-    integrationId: string
+    integrationId: string,
+    trigger: string
   ) {
+    if (liveChannels()) {
+      const result = await this.checkIntegrationWebhook(orgId, integrationId, trigger);
+      if (!result.ok || !result.subscribed) throw new BadRequestException(result.error);
+      return;
+    }
     try {
       const integration = await this._integrationService.getIntegrationById(
         orgId,
@@ -1019,6 +1057,8 @@ export class FlowsService {
     // simetria com o caminho de criacao (mesmo guard).
     await this.assertIntegrationAccess(orgId, current.integrationId, profileId);
     this.assertDmButtonUrl(body.dmButtonUrl);
+    if (liveChannels() && current.status === FlowStatus.ACTIVE)
+      await this.ensureWebhookSubscription(orgId, current.integrationId, body.triggerType ?? 'comment_on_post');
     await this._flowsRepository.updateFlow(
       orgId,
       id,
@@ -1067,7 +1107,9 @@ export class FlowsService {
     this.validateExcludedPostIds(body.excludedPostIds);
     await this.assertIntegrationAccess(orgId, body.integrationId, profileId);
     this.assertDmButtonUrl(body.dmButtonUrl);
-    const check = await this.checkIntegrationWebhook(orgId, body.integrationId);
+    const check = await this.checkIntegrationWebhook(
+      orgId, body.integrationId, body.activate === false ? undefined : body.triggerType ?? 'comment_on_post'
+    );
     if (!check.ok) {
       throw new BadRequestException(check.error);
     }
@@ -1131,7 +1173,9 @@ export class FlowsService {
     this.assertDmButtonUrl(body.dmButtonUrl);
     for (const integrationId of ids) {
       await this.assertIntegrationAccess(orgId, integrationId, profileId);
-      const check = await this.checkIntegrationWebhook(orgId, integrationId);
+      const check = await this.checkIntegrationWebhook(
+        orgId, integrationId, body.activate === true ? body.triggerType ?? 'comment_on_post' : undefined
+      );
       if (!check.ok) throw new BadRequestException(check.error);
     }
     const resolvedProfileId = await this.resolveCreationProfileId(
@@ -1168,9 +1212,9 @@ export class FlowsService {
       canvas,
       body.activate === true
     );
-    if (body.activate === true) {
+    if (body.activate === true && !liveChannels()) {
       for (const integrationId of ids)
-        await this.ensureWebhookSubscription(orgId, integrationId);
+        await this.ensureWebhookSubscription(orgId, integrationId, body.triggerType ?? 'comment_on_post');
     }
     return { flows };
   }
@@ -1592,7 +1636,7 @@ export class FlowsService {
       !['COMPLETED', 'FAILED', 'CANCELLED'].includes(execution.status) ||
       (execution.triggerType && execution.triggerType !== 'comment_on_post') ||
       !execution.igCommentId || !execution.igMediaId || !execution.igCommenterId ||
-      !execution.temporalWorkflowId || execution.temporalWorkflowId.startsWith('flow-redispatch-')) throw blocked();
+      !execution.temporalWorkflowId || protectedExecution(execution.temporalWorkflowId)) throw blocked();
 
     // Only the original engine's unambiguous, pre-send keyword skip is eligible.
     // Missing, malformed, extra or send-related log entries fail closed.
@@ -1922,7 +1966,7 @@ export class FlowsService {
       );
       // A manual claim owns this event permanently, including an unknown start.
       // Webhook retries must never fall back to the original workflow identity.
-      if (existing?.temporalWorkflowId?.startsWith('flow-redispatch-')) continue;
+      if (protectedExecution(existing?.temporalWorkflowId)) continue;
       if (
         existing &&
         existing.status !== FlowExecutionStatus.FAILED &&
@@ -1945,7 +1989,7 @@ export class FlowsService {
         commentText: payload.commentText,
       });
       // The upsert may observe a manual claim acquired after the initial read.
-      if (execution.temporalWorkflowId?.startsWith('flow-redispatch-')) continue;
+      if (protectedExecution(execution.temporalWorkflowId)) continue;
 
       const temporalClient = this._temporalService.client.getRawClient();
       if (!temporalClient) {
@@ -2246,6 +2290,7 @@ export class FlowsService {
           flow.id,
           payload.igMessageId
         );
+      if (protectedExecution(existing?.temporalWorkflowId)) continue;
       if (
         existing &&
         existing.status !== FlowExecutionStatus.FAILED &&
@@ -2268,6 +2313,7 @@ export class FlowsService {
         igMessageId: payload.igMessageId,
         commentText: payload.messageText || payload.reaction || '',
       });
+      if (protectedExecution(execution.temporalWorkflowId)) continue;
 
       const temporalClient = this._temporalService.client.getRawClient();
       if (!temporalClient) {
@@ -2607,4 +2653,9 @@ export class FlowsService {
       return { retry: true };
     }
   }
+}
+
+// A redelivered webhook must never restart imported history or a claimed retry.
+function protectedExecution(id?: string | null) {
+  return !!id && (id.startsWith('archived-') || id.startsWith('flow-redispatch-'));
 }

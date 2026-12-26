@@ -34,7 +34,7 @@ async function request(url, headers, body, classify) {
     signal: AbortSignal.timeout(9000),
   });
   if (
-    reply.status === 429 ||
+    (reply.status === 429 && !url.startsWith('https://mybusiness')) ||
     (!classify && (reply.status === 401 || reply.status === 403))
   ) {
     await reply.body?.cancel().catch(() => {});
@@ -55,6 +55,9 @@ async function request(url, headers, body, classify) {
   }
 
   if (!reply.ok) {
+    if (reply.status === 429 && Array.isArray(data?.error?.details) &&
+        data.error.details.some((d) => d?.reason === 'RATE_LIMIT_EXCEEDED' &&
+          String(d.metadata?.quota_limit_value) === '0')) throw new ReadError('approval');
     if (classify)
       throw new ReadError(classify(data?.error?.code) || error(reply.status));
     if (data?.error === 'invalid_grant' || data?.error?.code === 190)
@@ -266,7 +269,7 @@ function reader(accounts, call = request, clock = Date.now) {
       .then((data) => {
         const when = clock();
         next.until =
-          when + (charged ? 86400000 : data.state === 'wait' ? 900000 : 120000);
+          when + (charged ? 86400000 : data.state === 'approval' ? 3600000 : data.state === 'wait' ? 900000 : 120000);
         if (Number.isSafeInteger(account.expiresAt) && data.state === 'ok')
           next.until = Math.min(next.until, account.expiresAt);
         return { ...data, checkedAt: new Date(when).toISOString() };
@@ -275,16 +278,36 @@ function reader(accounts, call = request, clock = Date.now) {
     return next.pending;
   };
 }
-function unseal(key, blob) {
+function unseal(key, blob, purpose = 'pilot/read/v1') {
   assert(key.length === 32 && blob.length > 28);
   const cipher = createDecipheriv('aes-256-gcm', key, blob.subarray(0, 12));
-  cipher.setAAD(Buffer.from('pilot/read/v1'));
+  cipher.setAAD(Buffer.from(purpose));
   cipher.setAuthTag(blob.subarray(-16));
   return JSON.parse(
     Buffer.concat([cipher.update(blob.subarray(12, -16)), cipher.final()]),
   );
 }
-function serve(read, certificates, exchange) {
+// Only the scoped reader can reach the previous OAuth authority. Validate
+// revocation against its documented read endpoint, never a supplied URL.
+function grantReader(origin, call = fetch) {
+  if (!origin) return;
+  assert(origin.startsWith('https://') && new URL(origin).origin === origin);
+  return async (authorization) => {
+    if (!/^Bearer pos_[a-zA-Z0-9]{40}$/.test(authorization || '')) return false;
+    const reply = await call(origin + '/api/public/v1/is-connected', {
+      headers: { authorization, accept: 'application/json' },
+      signal: AbortSignal.timeout(7000),
+      redirect: 'error',
+    });
+    if (reply.status !== 200 || !reply.headers.get('content-type')?.includes('application/json')) {
+      await reply.body?.cancel();
+      return false;
+    }
+    return (await reply.json()).connected === true;
+  };
+}
+
+function serve(read, certificates, exchange, checkGrant) {
   return http.createServer(
     { requestTimeout: 20000, headersTimeout: 5000, maxHeaderSize: 2048 },
     async (req, res) => {
@@ -311,6 +334,13 @@ function serve(read, certificates, exchange) {
       )
         return res.writeHead(405).end();
       if (req.url === '/ready') return res.writeHead(204).end();
+      if (checkGrant && req.url === '/oauth/active') {
+        try {
+          return res.writeHead(await checkGrant(req.headers.authorization) ? 204 : 401).end();
+        } catch {
+          return res.writeHead(503).end();
+        }
+      }
       try {
         if (certificates && req.url === '/public/google-certs') {
           const keys = await certificates();
@@ -343,7 +373,7 @@ if (require.main === module) {
       certificates = async () => (await client.getFederatedSignonCertsAsync()).certs;
     }
     const exchange = process.env.PILOT_MALI_SSO === 'true' ? require('./sso.cjs').exchange : undefined;
-    const server = serve(reader(accounts), certificates, exchange);
+    const server = serve(reader(accounts), certificates, exchange, grantReader(process.env.MALI_MCP_LEGACY_ORIGIN));
     const old = fs.lstatSync(socketPath, { throwIfNoEntry: false });
     if (old) {
       assert(old.isSocket() && old.uid === process.getuid());
@@ -355,4 +385,4 @@ if (require.main === module) {
     process.exit(1);
   }
 }
-module.exports = { reader, serve, unseal };
+module.exports = { reader, serve, unseal, grantReader };

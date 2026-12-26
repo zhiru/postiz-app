@@ -2063,3 +2063,12 @@ account, timing and error labels replace the draft-only warning. Existing
 routes, billing gates, animations and the separate Stories page are unchanged.
 The posting account and timing must match the confirmation. A review decision
 alone never enables delivery.
+
+## Mali Posts channel confirmations and connection status
+
+The NeuralTalk composer now distinguishes a live delivery from simulation. It
+shows the selected inbox, destinations, time, attachments and message before
+submission, and stops if the brand changes during confirmation. The connections
+screen now distinguishes a Google project awaiting API access from a broken
+credential. The nine new i18n keys cover those states and the attachment picker.
+The API, routes, gates and animation lists are unchanged.

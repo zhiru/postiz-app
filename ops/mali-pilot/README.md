@@ -204,3 +204,19 @@ over fifteen minutes late is flagged for a new decision. For maintenance
 stop taking new submissions, wait for in-flight claims to settle and retain
 both the database and the private journal. Disable the delivery switch
 on all three services before restoring a previous release.
+
+## Optional studio channels and MCP
+
+See the [Mali Posts deployment guide](../../docs/operations/RUNBOOK-release.md).
+The [channel overlay](compose.channels.yaml) targets a prepared production
+studio with a reader. Keep the base pilot isolated. The overlay requires a
+sealed account registry, two separate private socket directories and the
+Instagram signing secret. Mount read-only inputs. The API uses the read
+socket. Only the restricted worker uses the delivery socket. The publisher
+for feed and Stories remains separate. Existing paused flows stay paused.
+
+For OAuth clients migrated from another installation, set
+`MALI_MCP_LEGACY_ORIGIN` on the reader to that trusted HTTPS origin, without
+a path. Keep revocation checks active there while imported grants depend on
+it. See [the connector contract](../../docs/integrations/INTEGRATION-chatgpt.md)
+and [negative checks](../../docs/operations/RUNBOOK-diagnostics.md).

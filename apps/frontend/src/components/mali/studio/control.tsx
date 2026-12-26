@@ -369,6 +369,7 @@ type AccountRead = {
     | 'reconnect'
     | 'mismatch'
     | 'wait'
+    | 'approval'
     | 'forbidden'
     | 'credit'
     | 'insufficient'
@@ -400,6 +401,7 @@ function AccountReading({ c }: { c: Channel }) {
       'ms_read_mismatch',
       'The provider returned a different account.',
     ),
+    approval: t('ms_google_project_approval', 'Google Business Profile API quota is zero. Request access for this project in Google Cloud.'),
     wait: t('ms_read_quota', 'The provider limits requests. Try again later.'),
     unavailable: t('ms_read_error', 'No response. Try again later.'),
     credit: t(

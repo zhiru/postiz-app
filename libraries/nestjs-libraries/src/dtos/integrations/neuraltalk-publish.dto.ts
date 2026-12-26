@@ -1,7 +1,11 @@
-import { ArrayMaxSize, ArrayUnique, IsArray, IsISO8601, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { ArrayMaxSize, ArrayUnique, IsBoolean, IsArray, IsISO8601, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { NeuralTalkDto } from '../posts/providers-settings/neuraltalk.dto';
 
 export class NeuralTalkPublishDto extends NeuralTalkDto {
+  @IsOptional()
+  @IsBoolean()
+  confirmDelivery?: boolean;
+
   @IsUUID('4')
   requestId: string;
 

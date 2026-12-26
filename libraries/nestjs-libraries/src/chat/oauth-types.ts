@@ -142,6 +142,18 @@ export function mcpOAuthBaseUrl(): string {
   );
 }
 
+// The studio exposes MCP at the issuer root while OAuth token and
+// registration endpoints live under the regular API prefix.
+export function studioMcpEnabled() {
+  return process.env.MALI_STUDIO_MCP === 'true' && process.env.MALI_PRODUCTION === 'true'
+    && process.env.MALI_PILOT === 'false' && process.env.MALI_STUDIO_LOCAL === 'true';
+}
+
+export function mcpResourceBase() {
+  const base = mcpOAuthBaseUrl();
+  return studioMcpEnabled() ? new URL(base).origin : base;
+}
+
 /**
  * The two RFC 8414 path-based issuers start.mcp.ts serves metadata for.
  * /mcp-oauth-chatgpt has no registration_endpoint, so only a pre-registered
@@ -151,7 +163,7 @@ export function mcpOAuthBaseUrl(): string {
 export function authorizationServerIssuer(
   path: '/mcp-oauth-chatgpt' | '/mcp-oauth-dynamic',
 ): string {
-  return joinBaseUrl(mcpOAuthBaseUrl(), path);
+  return joinBaseUrl(mcpResourceBase(), path);
 }
 
 /**

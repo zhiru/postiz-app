@@ -1,3 +1,4 @@
+import { channelRequest, instagramRequest, liveChannels } from '../channel.transport';
 import { ssrfSafeFetch } from '@gitroom/nestjs-libraries/dtos/webhooks/ssrf.safe.dispatcher';
 import { CommentAutomationDeliveryError } from './social.integrations.interface';
 import { Injectable, Logger } from '@nestjs/common';
@@ -226,11 +227,9 @@ export class InstagramMessagingService {
     igsid: string
   ): Promise<boolean | null> {
     try {
-      const res = await fetch(
-        `${baseUrl}?fields=is_user_follow_business&access_token=${encodeURIComponent(
-          token
-        )}`
-      );
+      const res = liveChannels()
+        ? await channelRequest(token, '/ig/' + encodeURIComponent(igsid) + '/following')
+        : await fetch(`${baseUrl}?fields=is_user_follow_business&access_token=${encodeURIComponent(token)}`);
       const body = await res.json().catch(() => ({}));
       if (!res.ok || body.error) {
         const detail = body?.error
@@ -632,7 +631,7 @@ export class InstagramMessagingService {
 
     try {
       // A timed-out POST may already have delivered the DM. Never switch tokens or retry it.
-      const res = await ssrfSafeFetch(params.baseUrl, {
+      const res = await instagramRequest(params.token, params.baseUrl, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${params.token}`,

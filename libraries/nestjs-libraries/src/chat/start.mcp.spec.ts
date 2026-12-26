@@ -124,6 +124,9 @@ describe('MCP tool lists', () => {
   // endpoint reach, and never on the directory-facing ones
   it('gives ask_postqueen to the key and SSE servers only', () => {
     assert.doesNotMatch(startMcp, /agents:/);
+    const studio = readFileSync(fileURLToPath(new URL('./studio.tools.ts', import.meta.url)), 'utf8');
+    assert.doesNotMatch(studio, /ask_postqueen|askAgentTool|\.\.\.available/);
+    assert.match(studio, /\.\.\.studioUploads\(db\)/);
     assert.match(
       startMcp,
       /const serverConfig = \{\s*name: 'PostQueen MCP',\s*version: '1\.0\.0',\s*tools: \{ \.\.\.tools, ask_postqueen: askAgentTool\('postqueen', agent\) \},\s*appResources,\s*\};/,
@@ -137,7 +140,7 @@ describe('MCP tool lists', () => {
     assert.equal(startMcp.match(/await server\.startHTTP\(/g)?.length, 2);
     assert.match(
       startMcp,
-      /const oauthServer = new MCPServer\(\{[^}]*protocolVersion: '2026-07-28',\s*tools,\s*appResources,\s*\}\);/,
+      /const oauthServer = new MCPServer\(\{[^}]*protocolVersion: '2026-07-28',\s*tools: studio \? studioTools\(studio, tools\) : tools,\s*appResources: studio \? undefined : appResources,\s*\}\);/,
     );
     assert.match(
       startMcp,

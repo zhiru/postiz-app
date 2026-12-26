@@ -1,3 +1,8 @@
+import { randomUUID } from 'node:crypto';
+import { receiveStudioMedia } from './studio.upload';
+import { studioTools } from './studio.tools';
+import { importedGrantId, studioGrant } from './studio.grant';
+import { PrismaService } from '../database/prisma/prisma.service';
 import { INestApplication } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { MastraService } from '@gitroom/nestjs-libraries/chat/mastra.service';
@@ -13,6 +18,8 @@ import {
   hubspotOAuthClientId,
   joinBaseUrl,
   mcpOAuthBaseUrl,
+  mcpResourceBase,
+  studioMcpEnabled,
   openAiOAuthClientId,
   rootAuthorizationServerIssuer,
 } from './oauth-types';
@@ -57,6 +64,9 @@ const oauthScopes = [
 ];
 
 export const startMcp = async (app: INestApplication) => {
+  if (process.env.MALI_STUDIO_MCP === 'true' && !studioMcpEnabled()) {
+    throw new Error('Incomplete studio MCP configuration');
+  }
   const mastraService = app.get(MastraService, { strict: false });
   const organizationService = app.get(OrganizationService, { strict: false });
   const oauthService = app.get(OAuthService, { strict: false });
@@ -120,6 +130,9 @@ export const startMcp = async (app: INestApplication) => {
   // NEXT_PUBLIC_BACKEND_URL is https://app.postqueen.ai/api. The widgets call
   // the backend from the same base.
   const mcpBackendUrl = mcpOAuthBaseUrl();
+  const studio = studioMcpEnabled() ? app.get(PrismaService, { strict: false }) : null;
+  if (studio) app.use('/studio-transfer', receiveStudioMedia(studio, oauthService));
+  const resourceBase = mcpResourceBase();
   const widgetBackendUrl = mcpBackendUrl.trim().replace(/\/+$/, '');
 
   const clippingEnabled = UploadFactory.clippingEnabled();
@@ -197,8 +210,8 @@ export const startMcp = async (app: INestApplication) => {
     name: 'PostQueen MCP',
     version: '1.0.0',
     protocolVersion: '2026-07-28',
-    tools,
-    appResources,
+    tools: studio ? studioTools(studio, tools) : tools,
+    appResources: studio ? undefined : appResources,
   });
 
   const claudeOauthServer = new MCPServer({
@@ -276,11 +289,11 @@ export const startMcp = async (app: INestApplication) => {
   const createResourceMiddleware = (mcpPath: string, authorizationServer: string) =>
     createOAuthMiddleware({
       resourceMetadataUrl: joinBaseUrl(
-        mcpBackendUrl,
+        resourceBase,
         `/.well-known/oauth-protected-resource${mcpPath}`
       ),
       oauth: {
-        resource: joinBaseUrl(mcpBackendUrl, mcpPath),
+        resource: joinBaseUrl(resourceBase, mcpPath),
         authorizationServers: [authorizationServers[authorizationServer].issuer],
         scopesSupported: oauthScopes,
         validateToken: async (token: string) => {
@@ -407,6 +420,11 @@ export const startMcp = async (app: INestApplication) => {
       return;
     }
 
+    if (!studio && req.headers['x-mali-studio-mcp'] === '1') {
+      res.sendStatus(503);
+      return;
+    }
+
     // baseUrl is the mount path that matched, e.g. /mcp-oauth-claude
     const { middleware, mcpServer } = oauthResources[req.baseUrl];
     const url = new URL(req.baseUrl, process.env.NEXT_PUBLIC_BACKEND_URL);
@@ -415,7 +433,19 @@ export const startMcp = async (app: INestApplication) => {
     if (!result.proceed) return;
 
     const token = result.tokenValidation?.subject;
-    const auth = await resolveAuth(token!);
+    const grant = studio && token?.startsWith('pos_')
+      ? await oauthService.getOrgByOAuthToken(token) : null;
+    const auth = studio
+      ? grant && token && (!isBillingEnabled() || grant.organization.subscription) &&
+        await studioGrant(studio, grant, token)
+        ? {
+            ...grant.organization,
+            studioUserId: grant.userId,
+            studioGrantId: grant.id,
+            studioGrantVersion: importedGrantId(grant.accessToken!),
+          }
+        : null
+      : await resolveAuth(token!);
     if (!auth) {
       res.status(401).json({ error: 'invalid_token', error_description: 'Could not resolve organization' });
       return;
@@ -423,8 +453,8 @@ export const startMcp = async (app: INestApplication) => {
 
     endListenStream(req, res);
     fixAcceptHeader(req);
-    await runWithContext({ requestId: token!, auth }, async () => {
-      await mcpServer.startHTTP({
+    await runWithContext({ requestId: studio ? randomUUID() : token!, auth }, async () => {
+      await (studio ? oauthServer : mcpServer).startHTTP({
         url: url,
         httpPath: url.pathname,
         options: {

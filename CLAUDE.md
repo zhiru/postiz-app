@@ -1,3 +1,7 @@
+For the Mali Posts branch, start with the [project entrypoint](AGENTS.md)
+and the [documentation map](docs/README.md). The engineering conventions below
+describe the PostQueen base. Confirm the current task and destination before acting.
+
 This project is PostQueen, a tool to schedule social media and chat posts to 28+ channels.
 You can add posts to the calendar, they will be added into a workflow and posted at the right time.
 You can find things like:

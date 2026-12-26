@@ -1,0 +1,111 @@
+# Overlay for an existing production studio and compose.reader.yaml only.
+# Nothing below is enabled in the offline pilot.
+x-live: &live
+  MALI_LIVE_CHANNELS: "true"
+  MALI_PILOT: "false"
+  MALI_COMPATIBILITY_PORT: "true"
+  MALI_PRODUCTION: "true"
+  MALI_NEURALTALK_SIMULATION: "false"
+  MALI_AUTOMATION_SIMULATION: "false"
+
+services:
+  backend:
+    environment:
+      <<: *live
+      MALI_STUDIO_MCP: "true"
+    volumes:
+      - type: bind
+        source: ./private/channels/read
+        target: /run/channel-access
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./private/channels/signing
+        target: /run/instagram-webhook-key
+        read_only: true
+        bind: { create_host_path: false }
+  frontend:
+    environment: *live
+  gateway:
+    environment:
+      MALI_STUDIO_MCP: "true"
+      MALI_LIVE_CHANNELS: "true"
+  offline:
+    environment:
+      <<: *live
+      MALI_INSTAGRAM_DELIVERY: "false"
+    volumes:
+      - type: bind
+        source: ./private/channels/deliver
+        target: /run/channel-access
+        read_only: true
+        bind: { create_host_path: false }
+  channels:
+    container_name: ${COMPOSE_PROJECT_NAME}-channels
+    labels:
+      mali.session: ${COMPOSE_PROJECT_NAME}
+      mali.task: channel-delivery
+    image: ghcr.io/gkhankinay/postqueen-app@sha256:9fce4a71f6df569db1982436baeb256ddfab073e831f4886e77ce71559762bba
+    user: "1000:1000"
+    entrypoint: ["node", "/app/ops/mali-pilot/channel-relay.cjs"]
+    command: []
+    working_dir: /app
+    init: true
+    read_only: true
+    restart: unless-stopped
+    networks: [readout]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 60
+    cpus: 0.5
+    mem_limit: 256m
+    memswap_limit: 256m
+    ulimits: { core: 0 }
+    logging:
+      driver: local
+      options: { max-size: 2m, max-file: "2" }
+    volumes:
+      - type: bind
+        source: ./release/studio
+        target: /app/ops/mali-pilot
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./private/channels/read
+        target: /run/read
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./private/channels/deliver
+        target: /run/deliver
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./private/channels/key
+        target: /run/channels-key
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./private/channels/vault
+        target: /run/channels-vault
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./private/channels/signing
+        target: /run/instagram-webhook-key
+        read_only: true
+        bind: { create_host_path: false }
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - |
+          for (const name of ['read', 'deliver']) {
+            require('node:http').get({ socketPath: '/run/' + name + '/relay.sock', path: '/ready' }, (r) => {
+              if (r.statusCode !== 200) process.exit(1);
+              r.resume();
+            }).on('error', () => process.exit(1));
+          }
+      start_period: 5s
+      interval: 30s
+      timeout: 5s
+      retries: 3

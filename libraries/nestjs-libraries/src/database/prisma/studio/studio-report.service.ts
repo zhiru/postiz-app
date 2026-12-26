@@ -46,7 +46,7 @@ export function countMetrics(row: unknown) {
     const n = Number(values[name]);
     return Number.isFinite(n) && n >= 0 ? n : 0;
   };
-  const likes = val('likes'),
+  const likes = values.likes == null ? val('reactions') : val('likes'),
     comments = val('comments'),
     saves = val('saves') || val('saved'),
     shares = val('shares');

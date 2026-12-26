@@ -30,6 +30,7 @@ const reading = z.strictObject({
     'forbidden',
     'reconnect',
     'wait',
+    'approval',
     'unavailable',
     'credit',
     'insufficient',

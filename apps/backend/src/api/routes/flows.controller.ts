@@ -92,6 +92,7 @@ export class FlowsController {
     return this._flowsService.getFlows(org.id, profile?.id);
   }
 
+  @ProfileManage()
   @Post('/')
   async createFlow(
     @GetOrgFromRequest() org: Organization,
@@ -101,6 +102,7 @@ export class FlowsController {
     return this._flowsService.createFlow(org.id, body, profile?.id);
   }
 
+  @ProfileManage()
   @Put('/:id/quick-update')
   async quickUpdateFlow(
     @GetOrgFromRequest() org: Organization,
@@ -111,6 +113,7 @@ export class FlowsController {
     return this._flowsService.quickUpdateFlow(org.id, id, body, profile?.id);
   }
 
+  @ProfileManage()
   @Post('/quick-create-multiple')
   async quickCreateMultipleFlows(
     @GetOrgFromRequest() org: Organization,
@@ -124,6 +127,7 @@ export class FlowsController {
     );
   }
 
+  @ProfileManage()
   @Post('/quick-create')
   async quickCreateFlow(
     @GetOrgFromRequest() org: Organization,
@@ -174,6 +178,7 @@ export class FlowsController {
     return flow;
   }
 
+  @ProfileManage()
   @Put('/:id')
   async updateFlow(
     @GetOrgFromRequest() org: Organization,
@@ -184,6 +189,7 @@ export class FlowsController {
     return this._flowsService.updateFlow(org.id, id, body, profile?.id);
   }
 
+  @ProfileManage()
   @Delete('/:id')
   async deleteFlow(
     @GetOrgFromRequest() org: Organization,
@@ -193,6 +199,7 @@ export class FlowsController {
     return this._flowsService.deleteFlow(org.id, id, profile?.id);
   }
 
+  @ProfileManage()
   @Put('/:id/canvas')
   async saveCanvas(
     @GetOrgFromRequest() org: Organization,
@@ -203,6 +210,7 @@ export class FlowsController {
     return this._flowsService.saveCanvas(org.id, id, body, profile?.id);
   }
 
+  @ProfileManage()
   @Post('/:id/status')
   async updateFlowStatus(
     @GetOrgFromRequest() org: Organization,
@@ -281,6 +289,7 @@ export class FlowsController {
     return this._flowsService.previewRedispatch(org.id, flowId, executionId, profile?.id);
   }
 
+  @ProfileManage()
   @Post('/:id/executions/:executionId/redispatch')
   redispatchExecution(
     @GetOrgFromRequest() org: Organization,

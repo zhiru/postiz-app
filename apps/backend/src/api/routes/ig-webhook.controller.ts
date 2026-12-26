@@ -17,6 +17,8 @@ import { FlowsService } from '@gitroom/nestjs-libraries/database/prisma/flows/fl
 import { IntegrationService } from '@gitroom/nestjs-libraries/database/prisma/integrations/integration.service';
 import { CredentialService } from '@gitroom/nestjs-libraries/database/prisma/credentials/credential.service';
 import * as crypto from 'crypto';
+import { readFileSync } from 'node:fs';
+import { liveChannels } from '@gitroom/nestjs-libraries/integrations/channel.transport';
 
 const DEFAULT_IG_WEBHOOK_VERIFY_TOKEN = 'multipost';
 
@@ -83,6 +85,19 @@ export class IgWebhookController {
     @Req() req: RawBodyRequest<Request>,
     @Res({ passthrough: true }) response?: Response
   ) {
+    // In the isolated studio only the signed shared ingress can deliver.
+    // Authenticate the exact bytes before any tenant lookup or event logging.
+    const signed = liveChannels();
+    if (signed) {
+      const signature = req.headers['x-hub-signature-256'];
+      if (!req.rawBody || typeof signature !== 'string' || !/^sha256=[a-f0-9]{64}$/.test(signature))
+        throw new ForbiddenException();
+      const key = readFileSync('/run/instagram-webhook-key', 'utf8').trim();
+      if (key.length < 24 || !crypto.timingSafeEqual(
+        crypto.createHmac('sha256', key).update(req.rawBody).digest(),
+        Buffer.from(signature.slice(7), 'hex')
+      )) throw new ForbiddenException();
+    }
     const body = req.body;
     this._logger.log(
       `IG webhook received: object=${body?.object} entries=${
@@ -107,7 +122,7 @@ export class IgWebhookController {
     // Resolve as orgs donas de cada conta ANTES de validar, para escopar a
     // assinatura aos segredos da(s) org(s) dona(s) da conta recebida (D1).
     const ownersByEntryId = await this.resolveEntryOwners(entries);
-    const scope = await this.verifySignature(req, ownersByEntryId);
+    const scope: SignatureScope = signed ? { kind: 'global' } : await this.verifySignature(req, ownersByEntryId);
 
     let shouldRetry = false;
     for (const entry of entries) {
@@ -238,7 +253,7 @@ export class IgWebhookController {
       if (typeof payload === 'string' && payload.startsWith('pb_')) {
         const metaMid: string | undefined = event?.postback?.mid || event?.mid;
         this._logger.log(
-          `IG webhook postback received sender=${senderId} payload=${payload}`
+          'IG webhook postback received'
         );
         // Gate deste caminho = isEntryAllowed no handleWebhook (por igAccountId).
         // Alem disso, handlePostbackClick tem autorizacao INDEPENDENTE: valida
@@ -309,11 +324,7 @@ export class IgWebhookController {
     const igMessageId: string | undefined =
       message?.mid || reactionEvent?.mid || event?.timestamp?.toString();
     if (!igMessageId) {
-      this._logger.warn(
-        `IG webhook: story reply missing message id payload=${JSON.stringify(
-          event
-        )}`
-      );
+      this._logger.warn('IG webhook: story reply missing message id');
       return;
     }
 

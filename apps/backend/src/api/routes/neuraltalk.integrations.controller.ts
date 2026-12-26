@@ -40,6 +40,7 @@ export class NeuralTalkIntegrationsController {
     return (await this.service.defaultConnection(org.id, profile.id)).connections;
   }
 
+  @ProfileManage()
   @Get('/channels/:id/destinations')
   destinations(
     @GetOrgFromRequest() org: Organization, @GetProfileFromRequest() profile: Profile,
@@ -54,6 +55,7 @@ export class NeuralTalkIntegrationsController {
     return this.publication.setupSimulation(org.id, profile.id);
   }
 
+  @ProfileManage()
   @Post('/channels/:id/publications')
   @CheckPolicies([AuthorizationActions.Create, Sections.POSTS_PER_MONTH])
   publish(

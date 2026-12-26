@@ -1,0 +1,12 @@
+# Planos, registros e origem
+
+| Documento | Como interpretar |
+| --- | --- |
+| [Migração do Mali Posts](../plans/PLAN-migration.md) | Plano em andamento. Leia as pendências antes de afirmar que um serviço foi substituído. |
+| [Organização da documentação](../activities/ACTIVITY-20261226-documentation.md) | Registro do trabalho de documentação, separado do estado do serviço. |
+| [Migração da interface](../ui-migration-log.md) | Registro e justificativas das mudanças na base visual. |
+| [Sincronização original](../upstream-sync.md) | Contexto sobre a divergência entre PostQueen e Postiz. Siga o [guia da Mali](../development/GUIDE-upstream.md) para avaliar uma atualização. |
+| [Tarifa do produto de origem](../one-tariff.md) | Referência de produto da base. Não define a oferta comercial da Mali. |
+| [Mudanças do SDK](../../apps/sdk/CHANGELOG.md) | Histórico por versão da biblioteca. |
+
+Use os [modelos](../templates/README.md) para registrar uma decisão, investigação, revisão ou entrega. Vincule cada novo registro a este catálogo. Dados de contas e evidências privadas ficam fora do repositório.

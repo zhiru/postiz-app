@@ -1,3 +1,4 @@
+import { liveChannels } from '@gitroom/nestjs-libraries/integrations/channel.transport';
 import { APP_GUARD } from '@nestjs/core';
 import { ProfileAccessGuard } from '@gitroom/nestjs-libraries/services/auth/profile-access/profile-access.guard';
 import { NeuralTalkIntegrationsController } from './routes/neuraltalk.integrations.controller';
@@ -74,8 +75,8 @@ import { StudioController, StudioGuestController, studioProviders } from './rout
 const maliPort = process.env.MALI_COMPATIBILITY_PORT === 'true';
 const workspace = maliPort && (process.env.MALI_PILOT === 'true' ||
   (process.env.MALI_PILOT === 'false' && process.env.MALI_PRODUCTION === 'true')) &&
-  process.env.MALI_AUTOMATION_SIMULATION === 'true' &&
-  process.env.MALI_NEURALTALK_SIMULATION === 'true' &&
+  (liveChannels() || (process.env.MALI_AUTOMATION_SIMULATION === 'true' &&
+    process.env.MALI_NEURALTALK_SIMULATION === 'true')) &&
   !!process.env.MALI_PILOT_BATCH;
 const studio = workspace && process.env.NEXT_PUBLIC_MALI_STUDIO === 'true' &&
   process.env.MALI_STUDIO_LOCAL === 'true';
