@@ -1,6 +1,6 @@
 # ChatGPT e o Mali Posts
 
-> Revisão em 2026-12-26T14:18:55Z
+> Revisão em 2026-12-26T14:38:39Z
 
 **Contrato do conector do estúdio.** Habilitado com `MALI_STUDIO_MCP` e as condições de produção do [modo de estúdio](../../libraries/nestjs-libraries/src/chat/oauth-types.ts). O inventário efetivo é o resultado de `tools/list` no endereço conectado. Instalações diferentes podem expor ferramentas diferentes.
 
@@ -70,10 +70,18 @@ O [registro do estúdio](../../libraries/nestjs-libraries/src/chat/studio.tools.
 
 ## Verificar
 
-> Revisão em 2026-12-26T14:18:55Z
+> Revisão em 2026-12-26T14:38:39Z
 
 Execute o [ensaio HTTP](../../ops/mali-pilot/verify-mcp.cjs) e os [25 casos de migração](../../ops/mali-pilot/verify-studio-tools.cjs) com banco descartável conforme o [guia de operação](../../ops/mali-pilot/README.md#optional-studio-channels-and-mcp). Em serviço, confira o inventário e faça leituras autenticadas na mesma marca. Nome visível, credencial cadastrada e autorização de consumo são verificações diferentes.
 
 Para a versão de protocolo `2026-07-28`, preserve os cabeçalhos `MCP-Protocol-Version`, `Mcp-Method` e `Mcp-Name` enviados pelo cliente. O [gateway](../../ops/mali-pilot/studio-mcp.cjs) encaminha esses valores nas chamadas RPC. Se a descoberta funcionar e a chamada falhar, veja a [investigação com os dois formatos de requisição](../investigation/INVESTIGATION-20261226-mcp.md).
 
 Confira a [autorização](../../libraries/nestjs-libraries/src/chat/studio.grant.ts), as [ferramentas](../../libraries/nestjs-libraries/src/chat/studio.tools.ts), os [uploads](../../libraries/nestjs-libraries/src/chat/studio.upload.ts), as [métricas](../../libraries/nestjs-libraries/src/chat/studio.analytics.ts) e o [ensaio isolado](../../ops/mali-pilot/verify-mcp.cjs). Em serviço, use apenas consultas autorizadas. Uma resposta HTTP de descoberta não comprova acesso a uma marca.
+
+### Quando o cliente não envia a marca
+
+O servidor pode anunciar todos os nomes e o cliente ainda usar os parâmetros anteriores. Compare `inputSchema.properties.profileId` de `knowledgeBaseQuery` e `generateVideoOptions` em `tools/list` com as definições da conexão. Em um espaço com várias marcas, se o campo não chegar, mantenha a recusa. Nunca selecione a primeira marca como padrão.
+
+Na conexão MCP direta, siga o [procedimento da OpenAI para atualizar os metadados](https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata). Confira a conta e o aplicativo, use **Atualizar** (`Refresh`) na conexão e confira as definições recebidas. Preserve o acesso e as permissões existentes. Se houver pedido de ampliação de acesso ou publicação, pare para obter autorização.
+
+Abra uma conversa nova, identifique a marca com `groupList` e repita as duas consultas com o mesmo `profileId` autorizado. Verifique se a busca devolve `results` e a consulta de opções devolve `video`. Uma lista vazia é válida quando não há documentos ou modelo configurado. A resposta com `error` pedindo a seleção da marca continua sendo uma falha da chamada, mesmo em HTTP 200.

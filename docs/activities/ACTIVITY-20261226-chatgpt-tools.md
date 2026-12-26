@@ -22,3 +22,11 @@ A revisão independente apontou quatro ajustes. O teste confirma que o comprovan
 - Para retornar à versão anterior, siga o [procedimento de entrega](../operations/RUNBOOK-release.md). Restaure apenas os serviços alterados e os caminhos anteriores dos artefatos. Preserve os comprovantes, os uploads e os dados novos. Não restaure o banco inteiro para desfazer uma alteração de código.
 
 O ensaio não comprova disponibilidade de um provedor pago nem autoriza um teste real de publicação, exclusão ou resposta. O [registro da entrega dos canais](ACTIVITY-20261226-channels.md) continua como referência para a origem da migração.
+
+## Verificação da implantação
+
+A [revisão implantada](https://github.com/zhiru/postiz-app/commit/d3501abe88dc88583c2e7ce6b3cf72fd531cb8ff) respondeu com as mesmas 43 ferramentas nos dois formatos do protocolo. A conexão do ChatGPT consultou canais e calendário por marca, métricas locais, métricas do Instagram e comprovantes históricos. A leitura da caixa do NeuralTalk e das inscrições do Instagram também passou. O serviço anterior continuou respondendo.
+
+A comparação dos arquivos de segurança antes e depois confirmou que os registros existentes de publicações, mídias, operações, marcas, conexões, autorizações e fluxos permaneceram iguais. Só foram acrescentados comprovantes históricos conciliados. Os fluxos permaneceram pausados e a fila de publicação ficou vazia. As ações protegidas continuaram desligadas no conector.
+
+Na primeira verificação pelo cliente, duas consultas pediram a marca mesmo após o envio de `profileId`. Na API autenticada, as duas responderam com a marca indicada. É preciso [conferir os parâmetros da conexão](../integrations/INTEGRATION-chatgpt.md#quando-o-cliente-não-envia-a-marca) antes de declarar compatibilidade de uma sessão já aberta. A verificação do seletor em produção cobriu a entrega do componente e a política de acesso do navegador. Não houve envio de arquivo real, geração paga ou teste em celular.
