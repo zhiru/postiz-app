@@ -114,7 +114,9 @@ export class PublicController {
   ) {
     const link = await this._reviewLinksService.resolveToken(postId, token);
     return {
-      comments: link ? await this._postsService.getGuestComments(postId) : [],
+      comments: link
+        ? await this._postsService.getGuestComments(postId, link.organizationId)
+        : [],
     };
   }
 

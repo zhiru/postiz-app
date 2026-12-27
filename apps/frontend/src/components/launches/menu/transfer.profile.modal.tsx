@@ -77,7 +77,7 @@ function transferError(
     case 'transfer_busy':
       return t(
         'channel_transfer_busy',
-        'Check the channel connection and wait for publishing, synchronization and active automations to finish.'
+        'Check the channel connection and any unconfirmed sends or deletions. Wait for active jobs to finish before trying again.'
       );
   }
   if (
@@ -267,12 +267,17 @@ export const TransferProfileModal: FC<{
               </option>
             ))}
           </Select>
-          {profile && organization?.id !== user.orgId && (
+          {profile && (
             <p>
-              {t(
-                'channel_transfer_review_warning',
-                'Existing review links will expire. Tags and webhooks stay in the original organization. Review comments will move without author details.'
-              )}
+              {organization?.id === user.orgId
+                ? t(
+                    'channel_transfer_profile_warning',
+                    'Tags and webhooks linked to the original profile stay there. Organization-wide tags and webhooks still apply.'
+                  )
+                : t(
+                    'channel_transfer_review_warning',
+                    'Existing review links will expire. Tags and webhooks stay in the original organization. Review comments will move without author details.'
+                  )}
             </p>
           )}
           {profile && (

@@ -8,7 +8,11 @@ import {
   PrismaTransaction,
 } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { PublishedPlatformPost } from '@gitroom/nestjs-libraries/integrations/social/social.integrations.interface';
-import { Injectable, ConflictException } from '@nestjs/common';
+import {
+  Injectable,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { Post as PostBody } from '@gitroom/nestjs-libraries/dtos/posts/create.post.dto';
 import {
   APPROVED_SUBMIT_FOR_ORDER,
@@ -250,20 +254,56 @@ export class PostsRepository {
     id: string,
     organizationId: string,
     profileId: string | undefined,
-    requestHash: string
+    requestHash: string,
+    expectedPost?: Pick<Post, 'id' | 'profileId'> &
+      (Pick<Post, 'updatedAt'> | Pick<Post, 'integrationId'>)
   ) {
+    const conflict = () =>
+      new ConflictException({
+        code: 'POST_VERSION_CONFLICT',
+        message:
+          'Post or operation changed. Read the latest post before retrying.',
+      });
     try {
-      await this._transaction.model.$transaction((tx) =>
-        tx.postOperation.create({
-          data: { id, organizationId, profileId, requestHash },
-        })
+      await this._transaction.model.$transaction(
+        async (tx) => {
+          // Transfers read reservations and write posts. Read the exact post
+          // inside the claim so a concurrent move cannot miss a new operation.
+          if (
+            expectedPost &&
+            !(await tx.post.findFirst({
+              where: {
+                id: expectedPost.id,
+                organizationId,
+                profileId: expectedPost.profileId,
+                ...('updatedAt' in expectedPost
+                  ? { updatedAt: expectedPost.updatedAt }
+                  : { integrationId: expectedPost.integrationId }),
+                deletedAt: null,
+              },
+              select: { id: true },
+            }))
+          )
+            throw conflict();
+          await tx.postOperation.create({
+            data: { id, organizationId, profileId, requestHash },
+          });
+        },
+        expectedPost ? { isolationLevel: 'Serializable' } : undefined
       );
       return { claimed: true, requestHash, result: null as string | null };
     } catch (error) {
-      if ((error as { code?: string }).code !== 'P2002') throw error;
+      const code = (error as { code?: string }).code;
+      if (expectedPost && code === 'P2034') throw conflict();
+      if (code !== 'P2002') throw error;
       const receipt = await this._transaction.model.$transaction((tx) =>
-        tx.postOperation.findUnique({ where: { id } })
+        tx.postOperation.findUnique({
+          where: { id, organizationId, profileId: profileId ?? null },
+          select: { requestHash: true, result: true },
+        })
       );
+      // A move or lock release can commit between the conflict and this read.
+      if (!receipt) throw conflict();
       return {
         claimed: false,
         requestHash: receipt.requestHash,
@@ -1628,10 +1668,15 @@ export class PostsRepository {
     );
   }
 
-  getCommentsForPosts(postIds: string[], organizationId: string) {
+  getCommentsForPosts(
+    postIds: string[],
+    organizationId: string,
+    profileId?: string | null
+  ) {
     return this._comments.model.comments.findMany({
       where: {
         organizationId,
+        post: { organizationId, profileId, deletedAt: null },
         postId: {
           in: postIds,
         },
@@ -1668,15 +1713,27 @@ export class PostsRepository {
     });
   }
 
-  setCommentResolved(id: string, resolvedAt: Date | null) {
-    return this._comments.model.comments.update({
-      where: {
-        id,
-      },
-      data: {
-        resolvedAt,
-      },
-    });
+  async setCommentResolved(
+    id: string,
+    resolvedAt: Date | null,
+    organizationId: string,
+    profileId?: string | null
+  ) {
+    try {
+      return await this._comments.model.comments.update({
+        where: {
+          id,
+          organizationId,
+          deletedAt: null,
+          post: { organizationId, profileId, deletedAt: null },
+        },
+        data: { resolvedAt },
+      });
+    } catch (error) {
+      if ((error as { code?: string }).code === 'P2025')
+        throw new NotFoundException('Comment not found');
+      throw error;
+    }
   }
 
   getAnchoredCommentsForPost(postId: string) {
@@ -1760,7 +1817,7 @@ export class PostsRepository {
     return tag;
   }
 
-  createComment(
+  async createComment(
     orgId: string,
     userId: string | null,
     postId: string,
@@ -1774,23 +1831,45 @@ export class PostsRepository {
           anchorStart?: number;
           anchorEnd?: number;
           anchorQuote?: string;
-        } = {}
+        } = {},
+    profileId?: string | null
   ) {
-    if (typeof extra === 'string') extra = { kind: extra };
-    return this._comments.model.comments.create({
-      data: {
-        organizationId: orgId,
-        userId,
-        postId,
-        content,
-        kind: extra.kind || 'COMMENT',
-        displayName: extra.displayName ?? null,
-        parentId: extra.parentId ?? null,
-        anchorStart: extra.anchorStart ?? null,
-        anchorEnd: extra.anchorEnd ?? null,
-        anchorQuote: extra.anchorQuote ?? null,
-      },
-    });
+    const details = typeof extra === 'string' ? { kind: extra } : extra;
+    try {
+      return await this._transaction.model.$transaction(
+        async (tx) => {
+          const post = await tx.post.findFirst({
+            where: {
+              id: postId,
+              organizationId: orgId,
+              profileId,
+              deletedAt: null,
+            },
+            select: { id: true },
+          });
+          if (!post) throw new NotFoundException('Post not found');
+          return tx.comments.create({
+            data: {
+              organizationId: orgId,
+              userId,
+              postId,
+              content,
+              kind: details.kind || 'COMMENT',
+              displayName: details.displayName ?? null,
+              parentId: details.parentId ?? null,
+              anchorStart: details.anchorStart ?? null,
+              anchorEnd: details.anchorEnd ?? null,
+              anchorQuote: details.anchorQuote ?? null,
+            },
+          });
+        },
+        { isolationLevel: 'Serializable' }
+      );
+    } catch (error) {
+      if ((error as { code?: string }).code === 'P2034')
+        throw new ConflictException('Post changed. Reload the post.');
+      throw error;
+    }
   }
 
   async getPostByForWebhookId(postId: string, integrationId: string) {
@@ -1905,11 +1984,19 @@ export class PostsRepository {
     });
   }
 
-  async getComments(postId: string, orgId?: string) {
+  async getComments(
+    postId: string,
+    orgId: string,
+    {
+      guest = false,
+      profileId,
+    }: { guest?: boolean; profileId?: string | null } = {}
+  ) {
     return this._comments.model.comments.findMany({
       where: {
         postId,
-        ...(orgId ? { organizationId: orgId } : {}),
+        organizationId: orgId,
+        post: { organizationId: orgId, profileId, deletedAt: null },
         deletedAt: null,
       },
       orderBy: {
@@ -1922,9 +2009,8 @@ export class PostsRepository {
         guestName: true,
         kind: true,
         createdAt: true,
-        // Identidade do autor só no caminho autenticado (orgId presente). O
-        // endpoint publico/guest (sem orgId) NAO expoe e-mail/nome da equipe.
-        ...(orgId ? { user: { select: { email: true, name: true } } } : {}),
+        // A guest link scopes the read, but never grants access to team names or email.
+        ...(guest ? {} : { user: { select: { email: true, name: true } } }),
       },
     });
   }

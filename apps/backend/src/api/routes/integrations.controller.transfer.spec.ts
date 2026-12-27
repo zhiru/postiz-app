@@ -8,6 +8,7 @@ import {
 import { IntegrationProfileDto } from '@gitroom/nestjs-libraries/dtos/integrations/integration.profile.dto';
 import { IntegrationsController } from './integrations.controller';
 
+jest.mock('file-type', () => ({ fileTypeFromBuffer: jest.fn() }));
 jest.mock('@gitroom/nestjs-libraries/redis/redis.service', () => ({
   ioRedis: {},
 }));
@@ -26,8 +27,7 @@ describe('IntegrationsController channel transfer', () => {
   const setup = () => {
     const service = {
       transferDestinations: jest.fn(),
-      transferToProfile: jest.fn(),
-      transferToOrganization: jest.fn(),
+      transferChannel: jest.fn(),
     };
     const permissions = {
       getPackageOptions: jest.fn().mockResolvedValue({
@@ -83,7 +83,7 @@ describe('IntegrationsController channel transfer', () => {
       channelLimit: 5000,
     };
     await controller.transferToProfile(org, admin, 'channel', body);
-    const [input, limit] = service.transferToOrganization.mock.calls[0];
+    const [input, limit] = service.transferChannel.mock.calls[0];
     expect(input).toEqual({
       userId: 'admin',
       integrationId: 'channel',
@@ -94,7 +94,6 @@ describe('IntegrationsController channel transfer', () => {
     expect(permissions.getPackageOptions).not.toHaveBeenCalled();
     await expect(limit(input.targetOrgId)).resolves.toBe(12);
     expect(permissions.getPackageOptions).toHaveBeenCalledWith('target');
-    expect(service.transferToProfile).not.toHaveBeenCalled();
   });
 
   it('preserves the existing profile-only request and the explicit current organization', async () => {
@@ -105,13 +104,17 @@ describe('IntegrationsController channel transfer', () => {
         organizationId,
       });
     }
-    expect(service.transferToProfile).toHaveBeenCalledTimes(2);
-    expect(service.transferToProfile).toHaveBeenCalledWith(
-      'source',
-      'channel',
-      'other'
+    expect(service.transferChannel).toHaveBeenCalledTimes(2);
+    expect(service.transferChannel).toHaveBeenCalledWith(
+      {
+        userId: 'admin',
+        integrationId: 'channel',
+        sourceOrgId: 'source',
+        targetOrgId: 'source',
+        targetProfileId: 'other',
+      },
+      expect.any(Function)
     );
-    expect(service.transferToOrganization).not.toHaveBeenCalled();
   });
 
   it('rejects invalid destination IDs instead of silently falling back to a local move', async () => {

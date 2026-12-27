@@ -12,6 +12,10 @@ import { PlugDto } from '@gitroom/nestjs-libraries/dtos/plugs/plug.dto';
 import { EncryptionService } from '@gitroom/nestjs-libraries/crypto/encryption.service';
 import { encryptIntegrationToken } from '@gitroom/nestjs-libraries/crypto/integration-token.helper';
 import { createHash } from 'crypto';
+import type {
+  PostOperationTransfer,
+  PostOperationTransfers,
+} from '@gitroom/nestjs-libraries/integrations/social/social.integrations.interface';
 import { copyChannelMedia } from './integration.transfer-media';
 
 @Injectable()
@@ -250,6 +254,52 @@ export class IntegrationRepository {
 
   // A transferred channel may publish and renew its own token. The original
   // owner's grant must not be used to discover or connect additional accounts.
+  private reusableProfileConnection(
+    org: string,
+    profileId: string,
+    provider: string
+  ) {
+    return {
+      where: {
+        organizationId: org,
+        profileId,
+        providerIdentifier: provider,
+        clientProfile: { organizationId: org, deletedAt: null as Date | null },
+        transferHistory: { none: {} },
+        disabled: false,
+        deletedAt: null as Date | null,
+      },
+      select: {
+        id: true,
+        name: true,
+        organizationId: true,
+        profileId: true,
+        providerIdentifier: true,
+        disabled: true,
+        deletedAt: true,
+      } as const,
+    };
+  }
+
+  getReusableConnections(org: string, profileId: string, provider: string) {
+    return this._integration.model.integration.findMany(
+      this.reusableProfileConnection(org, profileId, provider)
+    );
+  }
+
+  getReusableConnection(
+    org: string,
+    profileId: string,
+    provider: string,
+    id: string
+  ) {
+    const query = this.reusableProfileConnection(org, profileId, provider);
+    return this._integration.model.integration.findFirst({
+      where: { ...query.where, id },
+      select: { ...query.select, token: true },
+    });
+  }
+
   getAccountAuthorizations(
     org: string,
     provider: string,
@@ -579,65 +629,6 @@ export class IntegrationRepository {
     });
   }
 
-  // Move o canal e tudo que e escopado por perfil e ligado a ele, numa unica
-  // transacao. Os arquivos compartilhados continuam na origem. Copiamos as
-  // referencias usadas pelo canal para a biblioteca do perfil de destino.
-  async transferToProfile(org: string, id: string, profileId: string) {
-    return this._transaction.model.$transaction(async (tx) => {
-      const profile = await tx.profile.findFirst({
-        where: { id: profileId, organizationId: org, deletedAt: null },
-        select: { id: true },
-      });
-      if (!profile) {
-        return { blocked: 'profile_not_found' as const };
-      }
-      // Regras de repost resolvem credenciais por rule.profileId; mover so o canal as deixaria incoerentes.
-      const repostRules = await tx.repostRule.count({
-        where: {
-          organizationId: org,
-          deletedAt: null,
-          OR: [
-            { sourceIntegrationId: id },
-            { destinations: { some: { integrationId: id } } },
-          ],
-        },
-      });
-      if (repostRules > 0) {
-        return { blocked: 'repost_rules' as const };
-      }
-      const where = { organizationId: org, integrationId: id };
-      const data = { profileId };
-      const source = await tx.integration.findFirst({
-        where: { id, organizationId: org, deletedAt: null },
-        select: { organizationId: true, profileId: true },
-      });
-      if (!source) return { blocked: 'profile_not_found' as const };
-      const posts = await this.transferPosts(tx, where);
-      const target = { organizationId: org, profileId };
-      if (!(await copyChannelMedia(tx, id, source, target, posts))) {
-        return { blocked: 'shared_dependencies' as const };
-      }
-      await tx.post.updateMany({ where, data });
-      await tx.postMetricSnapshot.updateMany({
-        where,
-        data: { ...data, scopeKey: JSON.stringify([org, profileId]) },
-      });
-      await tx.statusEvent.updateMany({ where, data });
-      await tx.flow.updateMany({ where, data });
-      const integration = await tx.integration.update({
-        select: { id: true },
-        where: {
-          id,
-          organizationId: org,
-          profileId: source.profileId,
-          deletedAt: null,
-        },
-        data,
-      });
-      return { id: integration.id };
-    });
-  }
-
   private transferPosts(
     tx: Prisma.TransactionClient,
     where: { organizationId: string; integrationId: string }
@@ -663,14 +654,59 @@ export class IntegrationRepository {
     });
   }
 
-  async transferToOrganization(input: {
+  // Legacy receipt IDs are opaque and settings can change after a send.
+  // Attribute the remaining IDs to sibling channels without reading their
+  // results. Never strand a reservation for a recipient removed by an edit.
+  private async hasUnmatchedReceipts(
+    tx: Prisma.TransactionClient,
+    source: Pick<Integration, 'organizationId' | 'profileId'>,
+    integrationId: string,
+    provider: string,
+    resolver: PostOperationTransfers,
+    receipts: Map<string, PostOperationTransfer>
+  ) {
+    const scoped = await tx.postOperation.findMany({
+      where: { ...source, id: { startsWith: resolver.prefix } },
+      select: { id: true },
+    });
+    const unmatched = new Set(
+      scoped.map(({ id }) => id).filter((id) => !receipts.has(id))
+    );
+    if (!unmatched.size) return false;
+
+    const siblings = await tx.post.findMany({
+      where: {
+        ...source,
+        integrationId: { not: integrationId },
+        integration: { ...source, providerIdentifier: provider },
+      },
+      select: {
+        id: true,
+        integrationId: true,
+        state: true,
+        releaseId: true,
+        settings: true,
+      },
+    });
+    for (const sibling of siblings) {
+      const keys = resolver.forPost(sibling, source, source);
+      for (const key of keys || []) unmatched.delete(key.id);
+      if (!unmatched.size) return false;
+    }
+    return true;
+  }
+
+  async transferChannel(input: {
     integrationId: string;
     sourceOrgId: string;
     sourceProfileId: string | null;
     targetOrgId: string;
     targetProfileId: string;
     userId: string;
-    sourceProvider?: string;
+    sourceProvider: string;
+    sourceInternalId?: string;
+    targetInternalId?: string;
+    postOperationTransfers?: PostOperationTransfers;
     oneTimeToken?: boolean;
     channelLimit?: number;
   }) {
@@ -686,7 +722,11 @@ export class IntegrationRepository {
     };
     const where = { organizationId: sourceOrgId, integrationId };
     const organization = { organizationId: targetOrgId };
-    const owners = [sourceOrgId, targetOrgId];
+    const changingOwner = sourceOrgId !== targetOrgId;
+    const owners = changingOwner ? [sourceOrgId, targetOrgId] : [sourceOrgId];
+    const movedScope = changingOwner ? target : { profileId: target.profileId };
+    // Organization-wide subscriptions and tags remain valid for a profile move.
+    const leaving = changingOwner ? {} : { profileId: { not: null } };
     try {
       return await this._transaction.model.$transaction(
         async (tx) => {
@@ -702,7 +742,7 @@ export class IntegrationRepository {
                 organization: { deletedAt: null },
                 user: { activated: true, deletedAt: null },
               },
-            })) !== 2
+            })) !== owners.length
           )
             return { blocked: 'forbidden' as const };
 
@@ -712,6 +752,7 @@ export class IntegrationRepository {
               id: integrationId,
               deletedAt: null,
               providerIdentifier: input.sourceProvider,
+              internalId: input.sourceInternalId,
               ...(source.profileId
                 ? {
                     clientProfile: {
@@ -742,19 +783,23 @@ export class IntegrationRepository {
             }))
           )
             return { blocked: 'profile_not_found' as const };
+          const internalId = input.targetInternalId ?? channel.internalId;
+          const changingKey = internalId !== channel.internalId;
           if (
-            await tx.integration.findUnique({
+            (changingOwner || changingKey) &&
+            (await tx.integration.findUnique({
               where: {
                 organizationId_internalId: {
                   ...organization,
-                  internalId: channel.internalId,
+                  internalId,
                 },
               },
               select: { id: true },
-            })
+            }))
           )
             return { blocked: 'duplicate' as const };
           if (
+            changingOwner &&
             channelLimit !== undefined &&
             (await tx.integration.count({
               where: {
@@ -810,6 +855,7 @@ export class IntegrationRepository {
             await tx.webhooks.count({
               where: {
                 organizationId: sourceOrgId,
+                ...leaving,
                 deletedAt: null,
                 integrations: {
                   some: { integrationId },
@@ -823,10 +869,11 @@ export class IntegrationRepository {
           // An RSS feed, order or active sequence may be shared by channels
           // that stay behind. Never reassign another channel's work.
           if (
-            channel.orderItems.length ||
+            (changingOwner && channel.orderItems.length) ||
             (await tx.autoPost.count({
               where: {
                 organizationId: sourceOrgId,
+                ...leaving,
                 deletedAt: null,
                 active: true,
                 integrations: { contains: JSON.stringify(integrationId) },
@@ -848,9 +895,10 @@ export class IntegrationRepository {
           if (
             posts.some(
               (post) =>
-                post.submittedForOrderId ||
-                post.submittedForOrganizationId ||
-                post.lastMessageId ||
+                (changingOwner &&
+                  (post.submittedForOrderId ||
+                    post.submittedForOrganizationId ||
+                    post.lastMessageId)) ||
                 (post.profileId && post.profileId !== source.profileId)
             )
           )
@@ -873,32 +921,61 @@ export class IntegrationRepository {
             return Math.min(elapsed, period - elapsed) <= margin;
           });
           if (busy) return { blocked: 'transfer_busy' as const };
-          // A remote deletion receipt prevents another call to the provider. It
-          // is keyed by organization and profile, unlike the queue lock.
-          const receipts = new Map<string, string>();
-          const operations = posts.map((post) => `queue:${post.id}`);
+          // Queue locks never move. Only completed operations can follow
+          // the post, using exactly the same keys as a retry at the destination.
+          const receipts = new Map<string, PostOperationTransfer>();
+          const deleted = (result: string) => {
+            try {
+              return JSON.parse(result)?.status === 'deleted';
+            } catch {
+              return false;
+            }
+          };
           for (const post of posts) {
+            if (input.postOperationTransfers) {
+              const operations = input.postOperationTransfers.forPost(
+                { ...post, integrationId },
+                source,
+                target
+              );
+              if (!operations)
+                return { blocked: 'shared_dependencies' as const };
+              for (const operation of operations)
+                receipts.set(operation.id, operation);
+            }
             if (!post.releaseId) continue;
             const suffix = `:${post.id}:${post.releaseId}`;
-            const prior = `remote-delete:${sourceOrgId}:${
+            const id = `remote-delete:${sourceOrgId}:${
               post.profileId || ''
             }${suffix}`;
-            operations.push(prior);
-            receipts.set(
-              prior,
-              `remote-delete:${targetOrgId}:${target.profileId}${suffix}`
-            );
+            receipts.set(id, {
+              id,
+              destinationId: `remote-delete:${targetOrgId}:${target.profileId}${suffix}`,
+              isComplete: deleted,
+            });
           }
+          if (
+            input.postOperationTransfers &&
+            (await this.hasUnmatchedReceipts(
+              tx,
+              source,
+              integrationId,
+              input.sourceProvider,
+              input.postOperationTransfers,
+              receipts
+            ))
+          )
+            return { blocked: 'transfer_busy' as const };
+          const operations = [
+            ...posts.map((post) => `queue:${post.id}`),
+            ...receipts.keys(),
+          ];
           const pending = await tx.postOperation.findMany({
             where: { organizationId: sourceOrgId, id: { in: operations } },
             select: { id: true, result: true },
           });
           for (const { id, result } of pending) {
-            if (
-              !receipts.has(id) ||
-              !result ||
-              JSON.parse(result).status !== 'deleted'
-            )
+            if (!result || !receipts.get(id)?.isComplete(result))
               return { blocked: 'transfer_busy' as const };
           }
 
@@ -910,67 +987,84 @@ export class IntegrationRepository {
           for (const { id } of pending) {
             await tx.postOperation.update({
               where: { id, organizationId: sourceOrgId },
-              data: { ...target, id: receipts.get(id) },
+              data: { ...target, id: receipts.get(id)!.destinationId },
             });
           }
 
-          // Revoke public access before changing ownership. Retain the original
-          // audit records, tags and webhook deliveries, removing only the joins.
-          const postScope = { organizationId: sourceOrgId, post: where };
-          await tx.reviewLink.updateMany({
-            where: { ...postScope, revokedAt: null },
-            data: { revokedAt: new Date() },
+          await tx.tagsPosts.deleteMany({
+            where: { post: where, tag: { orgId: sourceOrgId, ...leaving } },
           });
-          await tx.tagsPosts.deleteMany({ where: { post: where } });
           await tx.integrationsWebhooks.deleteMany({
-            where: { integrationId, integration: source },
-          });
-          await tx.comments.updateMany({
-            where: postScope,
-            data: {
-              ...organization,
-              reviewLinkId: null,
-              userId: null,
-              displayName: null,
-              guestName: null,
-              guestEmail: null,
-              guestIp: null,
-              guestUserAgent: null,
+            where: {
+              integrationId,
+              integration: source,
+              webhook: { organizationId: sourceOrgId, ...leaving },
             },
           });
-          await tx.errors.updateMany({ where: postScope, data: organization });
-          await tx.post.updateMany({ where, data: target });
+          if (changingOwner) {
+            // Revoke public access before changing ownership. Keep the original
+            // audit records and webhook delivery history with their owner.
+            const postScope = { organizationId: sourceOrgId, post: where };
+            await tx.reviewLink.updateMany({
+              where: { ...postScope, revokedAt: null },
+              data: { revokedAt: new Date() },
+            });
+            await tx.comments.updateMany({
+              where: postScope,
+              data: {
+                ...organization,
+                reviewLinkId: null,
+                userId: null,
+                displayName: null,
+                guestName: null,
+                guestEmail: null,
+                guestIp: null,
+                guestUserAgent: null,
+              },
+            });
+            await tx.errors.updateMany({
+              where: postScope,
+              data: organization,
+            });
+            await tx.integrationAnalytics.updateMany({
+              where,
+              data: organization,
+            });
+            await tx.socialComments.updateMany({ where, data: organization });
+            await tx.unmatchedComment.updateMany({ where, data: organization });
+            await tx.ignoredMedia.updateMany({ where, data: organization });
+            await tx.pendingPostback.updateMany({ where, data: organization });
+            await tx.plugs.updateMany({ where, data: organization });
+
+            const departure = {
+              integrationId,
+              sourceOrganizationId: sourceOrgId,
+            };
+            await tx.integrationTransfer.upsert({
+              where: { integrationId_sourceOrganizationId: departure },
+              create: departure,
+              update: { createdAt: new Date() },
+            });
+          }
+          await tx.post.updateMany({ where, data: movedScope });
           await tx.postMetricSnapshot.updateMany({
             where,
             data: {
-              ...target,
+              ...movedScope,
               scopeKey: JSON.stringify([targetOrgId, target.profileId]),
             },
           });
-          await tx.statusEvent.updateMany({ where, data: target });
-          await tx.flow.updateMany({ where, data: target });
-          await tx.integrationAnalytics.updateMany({
-            where,
-            data: organization,
-          });
-          await tx.socialComments.updateMany({ where, data: organization });
-          await tx.unmatchedComment.updateMany({ where, data: organization });
-          await tx.ignoredMedia.updateMany({ where, data: organization });
-          await tx.pendingPostback.updateMany({ where, data: organization });
-          await tx.plugs.updateMany({ where, data: organization });
-
-          const departure = {
-            integrationId,
-            sourceOrganizationId: sourceOrgId,
-          };
-          await tx.integrationTransfer.upsert({
-            where: { integrationId_sourceOrganizationId: departure },
-            create: departure,
-            update: { createdAt: new Date() },
-          });
+          await tx.statusEvent.updateMany({ where, data: movedScope });
+          await tx.flow.updateMany({ where, data: movedScope });
           return tx.integration.update({
             where: { ...source, id: integrationId, deletedAt: null },
-            data: { ...target, customerId: null },
+            data: {
+              ...movedScope,
+              ...(changingOwner ? { customerId: null } : {}),
+              ...(changingKey
+                ? { internalId, rootInternalId: internalId.split('_').pop() }
+                : {}),
+            },
             select: { id: true },
           });
         },

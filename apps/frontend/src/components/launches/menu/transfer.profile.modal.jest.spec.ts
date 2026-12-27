@@ -97,6 +97,9 @@ test('keeps same-organization moves scoped to a different profile and requires c
   expect(screen.queryByText('Marketing')).toBeNull();
   pick('Destination profile', 'other');
   expect(screen.queryByText(/review links will expire/i)).toBeNull();
+  expect(
+    screen.getByText(/tags and webhooks linked to the original profile/i)
+  ).toBeTruthy();
   expect(transfer().disabled).toBe(true);
   confirm();
   fireEvent.click(transfer());
@@ -121,6 +124,9 @@ test('changing organizations clears both the profile and consent, and only submi
   expect(screen.queryByText('Other profile')).toBeNull();
   pick('Destination profile', 'marketing');
   expect(screen.getByText(/review links will expire/i)).toBeTruthy();
+  expect(
+    screen.queryByText(/tags and webhooks linked to the original profile/i)
+  ).toBeNull();
   expect(transfer().disabled).toBe(true);
   confirm();
   const button = transfer();
@@ -133,6 +139,29 @@ test('changing organizations clears both the profile and consent, and only submi
     body: JSON.stringify({ profileId: 'marketing', organizationId: 'target' }),
   });
   expect(mockToast).toHaveBeenCalledWith('Channel transferred', 'success');
+});
+
+test('asks to check uncertain operations before retrying a busy channel', async () => {
+  mockFetch
+    .mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      json: async () => ({
+        message: 'transfer_busy',
+        detail: 'private details',
+      }),
+    })
+    .mockResolvedValueOnce({ ok: true, json: async () => destinations });
+  open();
+  await screen.findByLabelText('Destination organization');
+  pick('Destination profile', 'other');
+  confirm();
+  fireEvent.click(transfer());
+  expect((await screen.findByRole('alert')).textContent).toContain(
+    'unconfirmed sends or deletions'
+  );
+  expect(document.body.textContent).not.toContain('private details');
+  expect(props.onSave).not.toHaveBeenCalled();
 });
 
 test('does not offer a stale destination after a conflict or expose server details', async () => {

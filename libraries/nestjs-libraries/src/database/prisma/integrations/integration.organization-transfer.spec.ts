@@ -14,6 +14,7 @@ const transfer = {
   userId: 'admin',
   sourceOrgId: 'source',
   sourceProfileId: 'one',
+  sourceProvider: 'test',
   targetOrgId: 'target',
   targetProfileId: 'two',
 };
@@ -60,11 +61,11 @@ function setup() {
     tx,
     run,
     move: (options: { channelLimit?: number; oneTimeToken?: boolean } = {}) =>
-      repository.transferToOrganization({ ...transfer, ...options }),
+      repository.transferChannel({ ...transfer, ...options }),
   };
 }
 
-describe('IntegrationRepository.transferToOrganization', () => {
+describe('IntegrationRepository.transferChannel', () => {
   it('revalidates both administrator memberships in the serializable transaction', async () => {
     const { tx, run, move } = setup();
     tx.userOrganization.count.mockResolvedValue(1);

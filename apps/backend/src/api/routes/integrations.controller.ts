@@ -216,19 +216,12 @@ export class IntegrationsController {
     @Param('id') id: string,
     @Body() body: IntegrationProfileDto
   ) {
-    if (!body.organizationId || body.organizationId === org.id) {
-      return this._integrationService.transferToProfile(
-        org.id,
-        id,
-        body.profileId
-      );
-    }
-    return this._integrationService.transferToOrganization(
+    return this._integrationService.transferChannel(
       {
         integrationId: id,
         userId: user.id,
         sourceOrgId: org.id,
-        targetOrgId: body.organizationId,
+        targetOrgId: body.organizationId ?? org.id,
         targetProfileId: body.profileId,
       },
       async (targetOrgId) => {

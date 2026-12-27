@@ -516,7 +516,7 @@ export class IntegrationService {
     }
   }
 
-  async transferToOrganization(
+  async transferChannel(
     input: {
       userId: string;
       integrationId: string;
@@ -529,18 +529,22 @@ export class IntegrationService {
     const { sourceOrgId, targetOrgId, targetProfileId, integrationId, userId } =
       input;
     const destinations = await this.manageableDestinations(sourceOrgId, userId);
-    if (
-      sourceOrgId === targetOrgId ||
-      !destinations.some(
-        (d) =>
-          d.id === targetOrgId &&
-          d.profiles.some((p) => p.id === targetProfileId)
-      )
-    ) {
+    const changingOwner = sourceOrgId !== targetOrgId;
+    const destination = destinations.find((d) => d.id === targetOrgId);
+    if (!destination?.profiles.some((p) => p.id === targetProfileId)) {
+      if (!changingOwner) {
+        throw new HttpException('profile_not_found', HttpStatus.NOT_FOUND);
+      }
       throw new HttpException('forbidden', HttpStatus.FORBIDDEN);
     }
 
     const integration = await this.transferSource(sourceOrgId, integrationId);
+    if (!changingOwner && integration.profileId === targetProfileId) {
+      throw new HttpException(
+        'Channel already belongs to this profile',
+        HttpStatus.BAD_REQUEST
+      );
+    }
     await this.checkTransferCredentials(
       integration,
       sourceOrgId,
@@ -550,12 +554,31 @@ export class IntegrationService {
     const provider = this._integrationManager.getSocialIntegration(
       integration.providerIdentifier
     );
-    const result = await this._integrationRepository.transferToOrganization({
+    let targetInternalId: string | undefined;
+    if (provider?.getTransferInternalId) {
+      try {
+        targetInternalId = provider.getTransferInternalId(
+          decryptIntegrationToken(this._encryption, integration.token),
+          targetProfileId
+        );
+      } catch {
+        throw new HttpException(
+          'incompatible_credentials',
+          HttpStatus.CONFLICT
+        );
+      }
+    }
+    const result = await this._integrationRepository.transferChannel({
       ...input,
       sourceProfileId: integration.profileId,
       sourceProvider: integration.providerIdentifier,
+      sourceInternalId: integration.internalId,
+      targetInternalId,
+      postOperationTransfers: provider?.postOperationTransfers,
       oneTimeToken: !!provider?.oneTimeToken,
-      channelLimit: await getChannelLimit(targetOrgId),
+      channelLimit: changingOwner
+        ? await getChannelLimit(targetOrgId)
+        : undefined,
     });
     if ('blocked' in result) {
       const { blocked } = result;
@@ -567,31 +590,6 @@ export class IntegrationService {
           ? HttpStatus.NOT_FOUND
           : HttpStatus.CONFLICT;
       throw new HttpException(blocked, status);
-    }
-    return result;
-  }
-
-  async transferToProfile(org: string, id: string, profileId: string) {
-    const integration = await this.transferSource(org, id);
-    if (integration.profileId === profileId) {
-      throw new HttpException(
-        'Channel already belongs to this profile',
-        HttpStatus.BAD_REQUEST
-      );
-    }
-    await this.checkTransferCredentials(integration, org, org, profileId);
-    const result = await this._integrationRepository.transferToProfile(
-      org,
-      id,
-      profileId
-    );
-    if ('blocked' in result) {
-      throw new HttpException(
-        result.blocked,
-        result.blocked === 'profile_not_found'
-          ? HttpStatus.NOT_FOUND
-          : HttpStatus.CONFLICT
-      );
     }
     return result;
   }
@@ -633,6 +631,28 @@ export class IntegrationService {
 
   async checkForDeletedOnceAndUpdate(org: string, page: string) {
     return this._integrationRepository.checkForDeletedOnceAndUpdate(org, page);
+  }
+
+  getReusableConnections(org: string, profileId: string, provider: string) {
+    return this._integrationRepository.getReusableConnections(
+      org,
+      profileId,
+      provider
+    );
+  }
+
+  getReusableConnection(
+    org: string,
+    profileId: string,
+    provider: string,
+    id: string
+  ) {
+    return this._integrationRepository.getReusableConnection(
+      org,
+      profileId,
+      provider,
+      id
+    );
   }
 
   async accountAuthorizations(

@@ -216,6 +216,7 @@ export class PostsController {
     return this._reviewLinksService.createForPost({
       postId: id,
       orgId: org.id,
+      profileId: profile?.id,
       userId: user.id,
       expiresInDays: body?.expiresInDays,
       allowComment: body?.allowComment,
@@ -231,7 +232,11 @@ export class PostsController {
   ) {
     await this.assertPostScope(org.id, id, profile?.id);
     return {
-      reviewLinks: await this._reviewLinksService.listForPost(id, org.id),
+      reviewLinks: await this._reviewLinksService.listForPost(
+        id,
+        org.id,
+        profile?.id
+      ),
     };
   }
 
@@ -243,10 +248,7 @@ export class PostsController {
     @Param('linkId') linkId: string
   ) {
     await this.assertPostScope(org.id, id, profile?.id);
-    const links = await this._reviewLinksService.listForPost(id, org.id);
-    if (!links.some((link) => link.id === linkId))
-      throw new HttpException('Review link not found', 404);
-    return this._reviewLinksService.revoke(linkId, org.id);
+    return this._reviewLinksService.revoke(linkId, org.id, id, profile?.id);
   }
 
   @Get('/:id/preview')
@@ -282,7 +284,13 @@ export class PostsController {
     ) {
       throw new HttpException('Post not found', 404);
     }
-    return { comments: await this._postsService.getComments(id, org.id) };
+    return {
+      comments: await this._postsService.getComments(
+        id,
+        org.id,
+        scope.profileId
+      ),
+    };
   }
 
   @Get('/tags')

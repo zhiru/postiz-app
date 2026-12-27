@@ -58,6 +58,29 @@ describe('Public post preview privacy', () => {
     );
   });
 
+  it('reads guest comments only for the organization of the validated review link', async () => {
+    const posts = { getGuestComments: jest.fn().mockResolvedValue([]) };
+    const reviews = {
+      resolveToken: jest
+        .fn()
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ organizationId: 'destination' }),
+    };
+    const controller = new PublicController(
+      null as any,
+      null as any,
+      posts as any,
+      null as any,
+      reviews as any
+    );
+    expect(await controller.getGuestReviewComments('post', 'old')).toEqual({
+      comments: [],
+    });
+    expect(posts.getGuestComments).not.toHaveBeenCalled();
+    await controller.getGuestReviewComments('post', 'current');
+    expect(posts.getGuestComments).toHaveBeenCalledWith('post', 'destination');
+  });
+
   it('preserves token-based review permissions without exposing link internals', async () => {
     const reviews = {
       resolveToken: jest.fn().mockResolvedValue({
