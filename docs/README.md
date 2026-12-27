@@ -1,12 +1,12 @@
 # Mali Posts
 
-> Revisão em 2026-12-26T12:01:54Z
+> Revisão em 2026-12-27T02:19:43Z
 
 Documentação do produto e do trabalho de **Felipe** com a **Mali** (`hermes-agent`). O Mali Posts usa PostQueen como base. O repositório também preserva manuais e histórico dessa base.
 
 ## Encontre o caminho pela tarefa
 
-> Revisão em 2026-12-26T12:01:54Z
+> Revisão em 2026-12-27T02:19:43Z
 
 | Quero… | Começar por | Como conferir |
 | --- | --- | --- |
@@ -16,6 +16,7 @@ Documentação do produto e do trabalho de **Felipe** com a **Mali** (`hermes-ag
 | Ver se um evento pode iniciar uma resposta | [Instagram e automações](integrations/INTEGRATION-instagram.md) | Separe assinatura, recebimento, fluxo e entrega. |
 | Verificar uma caixa e seus destinos | [NeuralTalk](integrations/INTEGRATION-neuraltalk.md) | Confirme o vínculo com a marca sem enviar mensagem. |
 | Pesquisar uma falha em produção | [Diagnóstico sem envio](operations/RUNBOOK-diagnostics.md) | Pare diante de resultado incerto. Preserve os recibos. |
+| Preparar a troca de serviço | [Transição reversível](operations/RUNBOOK-transition.md) | Verifique acessos, rotas, coletas, links e recuperação. |
 | Acompanhar a migração | [Plano e aceite](plans/PLAN-migration.md) | Compare o realizado, as pendências e as exclusões. |
 
 ## Engenharia e decisões

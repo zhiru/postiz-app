@@ -19,6 +19,11 @@ const publicInfo = require("./public-info.cjs");
 const robots = readFileSync(join(__dirname, "robots.txt"), "utf8");
 const production = process.env.MALI_PRODUCTION === "true";
 const mcp = production && process.env.MALI_STUDIO_MCP === "true" ? require("./studio-mcp.cjs") : null;
+const reconnect = production && process.env.MALI_CHANNEL_RECONNECT === "true"
+  ? require("./channel-connect.cjs").connections() : null;
+const shares = production && process.env.MALI_SHARED_LINKS === "true"
+  ? require("./shared-preview.cjs") : null;
+const shareIndex = shares?.indexOfShares(JSON.parse(readFileSync("/run/mali-links/index.json", "utf8")));
 const login = readFileSync(join(__dirname, "login.html"), "utf8")
   .replace("<!--mode-title-->", production ? "" : " · Homologação")
   .replace("<!--mode-tag-->", production ? "" : "<small>Homologação</small>")
@@ -305,6 +310,8 @@ function readCookie(req, key) {
     ?.slice(key.length + 1);
 }
 function targetAfterLogin(url) {
+  const shared = shares?.shareTarget(url);
+  if (shared) return "/p/" + shared + "?share=true";
   const consent = mcp?.consentTarget(url);
   if (consent) return consent;
   const area = (url.searchParams.get("ir") || url.pathname.slice(1)).match(
@@ -347,6 +354,8 @@ function targetAfterLogin(url) {
   return "/launches?display=month";
 }
 function loginQuery(url) {
+  const shared = shares?.shareTarget(url);
+  if (shared) return "?ir=previa&post=" + shared;
   const target = targetAfterLogin(url);
   if (target.startsWith("/oauth/authorize?")) return "?ir=oauth&" + target.split("?")[1];
   if (target.startsWith("/piloto?marca=")) return "?ir=piloto&" + target.slice(8);
@@ -764,6 +773,11 @@ async function serve(req, res) {
   if (endpoint && req.url === path) {
     return mcp.forwardMachine(req, res, endpoint, { collect, send });
   }
+  // No static email-claim or root issuer in this studio. Never fall back to
+  // a browser login or the legacy server on an unsupported discovery path.
+  if (mcp && process.env.MALI_MCP_DIRECT === "true" &&
+      /^\/(?:api\/oauth\/userinfo|api\/mcp|(?:api\/)?\.well-known\/(?:oauth-protected-resource|oauth-authorization-server|openid-configuration))(?:\/|$)/.test(path))
+    return send(res, 404);
   if (sso && path === sso.callback) {
     res.setHeader("Referrer-Policy", "no-referrer");
     if (req.method !== "POST" || req.headers.origin !== sso.endpoint || url.search ||
@@ -813,6 +827,20 @@ async function serve(req, res) {
   if (/^\/(convite|revisao|visita)(\/|$)/.test(path)) return send(res, 404);
   const session = sessions.get(id);
   const valid = session?.until > Date.now();
+  if (reconnect && /^\/(?:reconectar|integrations\/(?:connect|social))(?:\/|$)/.test(path)) {
+    return reconnect(req, res, url, valid ? session : null, { send, redirect });
+  }
+  if (shares && path.startsWith("/p/") &&
+      (url.searchParams.has("share") || url.searchParams.has("token"))) {
+    const key = shares.shareTarget(url);
+    res.setHeader("Referrer-Policy", "no-referrer");
+    if (!key || !read) return send(res, 404);
+    if (!valid) return redirect(res, "/entrar" + loginQuery(url));
+    const item = await shares.preview(key, shareIndex, session,
+      readCookie(req, "showprofile") || profile);
+    if (!item) return send(res, 404, "Prévia indisponível para esta conta.");
+    return send(res, 200, req.method === "HEAD" ? "" : item, "text/html; charset=utf-8");
+  }
   const requestedTarget = targetAfterLogin(url);
   const query = loginQuery(url);
   if (sso && path === "/entrar/mali") {

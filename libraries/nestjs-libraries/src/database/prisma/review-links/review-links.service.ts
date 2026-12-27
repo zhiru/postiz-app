@@ -106,6 +106,29 @@ async function ensureFiles(files: Asset[]) {
 @Injectable()
 export class ReviewLinksService {
   constructor(private readonly repository: ReviewLinksRepository) {}
+  async shared(s: BrandScope, id: string) {
+    if (!/^[\w-]{1,90}$/.test(id)) throw new NotFoundException();
+    const post = await this.repository.shared(s, id);
+    if (!post) throw new NotFoundException();
+    const files = localReviewMedia(post);
+    const allowed = await this.repository.mediaPaths(s, files.flatMap(f => f.path ? [f.path] : []));
+    const present = await Promise.all(files.map(f =>
+      f.path && allowed.has(f.path) ? onDisk(f.path) : false,
+    ));
+    const unavailable = !present.every(Boolean);
+    return {
+      id: post.id,
+      org: s.organizationId,
+      brand: s.profileId,
+      channel: post.integration.id,
+      channelName: post.integration.name,
+      title: post.title,
+      state: post.state,
+      caption: post.content,
+      media: unavailable ? [] : files,
+      unavailable,
+    };
+  }
   async list(s: BrandScope) {
     const posts = (await this.repository.load(s)).map((p) => ({
       p,

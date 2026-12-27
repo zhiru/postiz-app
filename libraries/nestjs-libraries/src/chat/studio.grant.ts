@@ -69,10 +69,9 @@ export async function studioGrant(
     )
   )
     return false;
-  if (
-    grant.id === importedGrantId(grant.accessToken) &&
-    process.env.MALI_MCP_RETIRED_SOURCE !== 'true'
-  )
-    return active(token);
-  return true;
+  // Retiring a source must never resurrect a token revoked there. A successful
+  // authorization-code exchange replaces the token and makes it native.
+  if (grant.id !== importedGrantId(grant.accessToken)) return true;
+  if (process.env.MALI_MCP_RETIRED_SOURCE === 'true') return false;
+  return active(token);
 }

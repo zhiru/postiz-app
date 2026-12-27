@@ -19,7 +19,7 @@ function insights(data) {
   return points;
 }
 
-function social(accounts, graph, call = fetch) {
+function social(accounts, graph, call = fetch, maintenance = false) {
   return server(async (action, data, credential) => {
     assert(!credential);
     const matches = accounts.filter(
@@ -54,6 +54,35 @@ function social(accounts, graph, call = fetch) {
       assert(result && !result.error);
       return result;
     };
+    // A separate local socket for a one-shot maintenance process. Never expose
+    // replies, deletion or arbitrary URLs on this socket, even in live mode.
+    if (maintenance) {
+      assert(a.subject === data.account);
+      assert(['recentMedia', 'recentComments', 'accountInsights', 'mediaInsights'].includes(action));
+      if (action === 'recentMedia' || action === 'recentComments') {
+        const comments = action === 'recentComments';
+        const { after, mediaId } = data;
+        assert(after === undefined || (typeof after === 'string' && after.length > 0 && after.length <= 2048));
+        if (comments) {
+          assert(numeric(mediaId));
+          const media = await ask(mediaId + '?fields=id,owner');
+          assert(media.id === mediaId && String(media.owner?.id ?? media.owner) === a.subject);
+        }
+        const fields = (comments ? 'id,text,username,timestamp,parent_id'
+          : 'id,caption,permalink,media_type,media_product_type,timestamp').split(',');
+        const params = new URLSearchParams({
+          fields:fields.join(','), limit:'50', ...(after && {after}),
+        });
+        const prefix = comments ? mediaId + '/comments' : a.subject + '/media';
+        const page = await ask(prefix + '?' + params);
+        assert(Array.isArray(page.data) && page.data.length <= 50);
+        const next = page.paging?.next ? page.paging.cursors?.after : null;
+        assert(next === null || (typeof next === 'string' && next.length > 0 && next.length <= 2048));
+        // Drop the provider's credential-bearing URL and any extra fields.
+        return { items:page.data.map(row => Object.fromEntries(
+          fields.map(k => [k,row[k]]))), next };
+      }
+    }
     if (action === 'audioSearch') {
       assert(
         ['original_sound', 'music'].includes(data.type) &&

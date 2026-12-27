@@ -1,16 +1,18 @@
 # ChatGPT e o Mali Posts
 
-> Revisão em 2026-12-26T14:38:39Z
+> Revisão em 2026-12-27T02:19:43Z
 
 **Contrato do conector do estúdio.** Habilitado com `MALI_STUDIO_MCP` e as condições de produção do [modo de estúdio](../../libraries/nestjs-libraries/src/chat/oauth-types.ts). O inventário efetivo é o resultado de `tools/list` no endereço conectado. Instalações diferentes podem expor ferramentas diferentes.
 
 ## Conectar e limitar o acesso
 
-> Revisão em 2026-12-26T12:05:32Z
+> Revisão em 2026-12-27T02:19:43Z
 
 A conexão usa a rota `/mcp-oauth-dynamic` no domínio do produto, descoberta OAuth, registro dinâmico e consentimento com PKCE. O gateway separa a chamada do conector da sessão do painel. A autorização depende de usuário ativo, aplicativo dinâmico, concessão válida e vínculo de gestão em todas as marcas do espaço. Não eleve o papel de uma pessoa apenas para fazer a conexão funcionar.
 
-Uma autorização migrada pode depender da validação de revogação no serviço anterior. Mantenha a origem disponível nessa fase. Teste uma autorização nova e a revogação antes de propor a retirada dessa dependência. Nunca copie um token para o chat, URL de diagnóstico ou documento.
+Quando habilitada com `MALI_MCP_DIRECT=true`, a rota `/api/mcp` também exige uma concessão individual do estúdio. Use a [autorização do agente](../operations/RUNBOOK-transition.md) e confira as marcas antes de substituir a conexão. A chave global da organização não satisfaz esse contrato. Verifique cada rota de descoberta e o conteúdo do resultado real.
+
+Uma autorização migrada pode depender da validação de revogação no serviço anterior. Com `MALI_MCP_RETIRED_SOURCE=true` a API recusa as concessões importadas sem consultar a origem. A opção deve permanecer desligada até que os acessos em uso tenham sido substituídos e conferidos. Mantenha a origem disponível nessa fase. Teste uma autorização nova e a revogação antes de propor a retirada dessa dependência. Nunca copie um token para o chat, URL de diagnóstico ou documento.
 
 ## Consultar sem alterar
 

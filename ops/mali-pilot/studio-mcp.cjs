@@ -12,7 +12,13 @@ const grant = /^\/api\/(oauth\/(?:token|register))\/?$/;
 // Only this exact, cookie-free surface precedes the browser session guard.
 // No arbitrary API, profile header, URL parameter, redirect or session cookie
 // may travel through it, even when an old installation calls the root alias.
-function machinePath(path) {
+function machinePath(path, direct = process.env.MALI_MCP_DIRECT === 'true') {
+  // Never forward a Studio caller to the upstream workspace-key server.
+  if (direct) {
+    if (/^\/api\/mcp\/?$/.test(path)) return 'api/mcp';
+    if (/^\/(?:api\/)?\.well-known\/oauth-protected-resource\/api\/mcp\/?$/.test(path))
+      return '.well-known/oauth-protected-resource/api/mcp';
+  }
   return machine.exec(path)?.[1] || grant.exec(path)?.[1];
 }
 
@@ -23,7 +29,7 @@ async function forwardMachine(
   { collect, send },
   call = fetch,
 ) {
-  const rpc = endpoint.startsWith('mcp-');
+  const rpc = endpoint === 'api/mcp' || endpoint.startsWith('mcp-');
   const auth = endpoint.startsWith('oauth/');
   const post = req.method === 'POST';
   if (req.headers.origin || req.url.includes('?') || req.url.includes('#'))
@@ -47,8 +53,10 @@ async function forwardMachine(
   }
   const bearer = req.headers.authorization;
   if (rpc && bearer) {
-    if (!/^Bearer pos_[a-z0-9_-]{32,128}$/i.test(bearer)) return send(res, 401);
-    headers.authorization = bearer;
+    const token = /^(?:Bearer )?(pos_[a-z0-9]{40})$/i.exec(bearer);
+    if (!token || (!/^Bearer /i.test(bearer) && !/^\/api\/mcp\/?$/.test(req.url)))
+      return send(res, 401);
+    headers.authorization = 'Bearer ' + token[1];
   }
   if (
     endpoint === 'oauth/token' &&

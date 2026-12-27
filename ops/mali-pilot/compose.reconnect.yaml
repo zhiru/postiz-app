@@ -1,0 +1,72 @@
+# Opt-in after the callback hostname, policy and isolated keys are checked.
+# The live vault is deliberately not a mount of this service.
+services:
+  backend:
+    environment:
+      MALI_CHANNEL_RECONNECT: "true"
+  gateway:
+    environment:
+      MALI_CHANNEL_RECONNECT: "true"
+    volumes:
+      - type: bind
+        source: ./private/reconnect/run
+        target: /run/reconnect
+        read_only: true
+        bind: { create_host_path: false }
+  reconnect:
+    container_name: ${COMPOSE_PROJECT_NAME}-reconnect
+    labels:
+      mali.session: ${COMPOSE_PROJECT_NAME}
+      mali.task: channel-candidates
+    image: ghcr.io/gkhankinay/postqueen-app@sha256:9fce4a71f6df569db1982436baeb256ddfab073e831f4886e77ce71559762bba
+    user: "1000:1000"
+    entrypoint: ["node", "/app/ops/mali-pilot/connection-exchange.cjs"]
+    command: []
+    init: true
+    read_only: true
+    restart: unless-stopped
+    networks: [readout]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 48
+    cpus: 0.25
+    mem_limit: 256m
+    memswap_limit: 256m
+    ulimits: { core: 0 }
+    logging:
+      driver: local
+      options: { max-size: 2m, max-file: "2" }
+    environment:
+      MALI_CHANNEL_RECONNECT: "true"
+    volumes:
+      - type: bind
+        source: ./release/studio
+        target: /app/ops/mali-pilot
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./private/reconnect/policy
+        target: /run/private
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./private/reconnect/run
+        target: /run/reconnect
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./private/reconnect/candidates
+        target: /run/candidates
+        bind: { create_host_path: false }
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - |
+          require('node:http').get({socketPath:'/run/reconnect/oauth.sock',path:'/ready'},r=>{
+            if(r.statusCode!==204) process.exit(1); r.resume();
+          }).on('error',()=>process.exit(1));
+      start_period: 10s
+      interval: 30s
+      timeout: 5s
+      retries: 3

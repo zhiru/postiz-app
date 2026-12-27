@@ -73,11 +73,10 @@ function splitAccounts(accounts, policy) {
   );
   return [real, readable];
 }
-function seal(data) {
-  const key = randomBytes(32),
-    iv = randomBytes(12);
+function seal(data, key = randomBytes(32), purpose = 'pilot/read/v1') {
+  const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, iv);
-  cipher.setAAD(Buffer.from('pilot/read/v1'));
+  cipher.setAAD(Buffer.from(purpose));
   const blob = Buffer.concat([
     iv,
     cipher.update(JSON.stringify(data)),

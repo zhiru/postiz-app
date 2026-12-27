@@ -45,6 +45,39 @@ const file = 'https://files.example.invalid/asset.png';
 const safe = async (url) => url === file;
 const models = { images: ['test'], videos: ['veo3'] };
 
+test('the dedicated reader pins account ownership, filters secrets and cannot write', async t => {
+  let count=0;
+  const call = async (url,init) => {
+    count++;
+    assert.equal(init.method,'GET');
+    assert.equal(init.redirect,'error');
+    assert.equal(init.headers.authorization,'Bearer '+account.token);
+    const path = new URL(url).pathname;
+    if (path==='/400' || path==='/500') return Response.json({
+      id:path.slice(1),owner:{id:path==='/400'? account.subject:'other'},
+    });
+    assert(['/123/media','/400/comments'].includes(path));
+    return Response.json({data:[{id:'12345',token:'private',media_url:'private'}],
+      paging:{next:'https://example.invalid/private',cursors:{after:'cursor'}}});
+  };
+  const send = await fixture(t, social([account],graph,call,true));
+  const ordinary = await fixture(t, social([account],graph,call));
+  const input = {...target,account:account.subject,mediaId:'400'};
+  for (const action of ['deleteMedia','audioSearch','send','replies','publish']) {
+    assert.equal((await send(action,input)).status,502);
+  }
+  assert.equal((await ordinary('recentMedia',input)).status,502);
+  assert.equal((await send('recentMedia',{...input,account:'999'})).status,502);
+  assert.equal((await send('recentMedia',{...input,profileId:'other'})).status,502);
+  assert.equal((await send('recentMedia',input,'bad')).status,502);
+  assert.equal(count,0);
+  for (const action of ['recentComments','recentMedia']) {
+    assert.deepEqual(await (await send(action,input)).json(),{items:[{id:'12345'}],next:'cursor'});
+  }
+  assert.equal((await send('recentComments',{...input,mediaId:'500'})).status,502);
+  assert.equal(count,4);
+});
+
 test('the channel socket never delegates an unknown, disabled or cross-brand request', async (t) => {
   const previous = process.env.MALI_MCP_REMOTE_DELETE;
   process.env.MALI_MCP_REMOTE_DELETE = 'false';

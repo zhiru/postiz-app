@@ -336,6 +336,14 @@ export const startMcp = async (app: INestApplication) => {
     string,
     { middleware: ReturnType<typeof createOAuthMiddleware>; mcpServer: MCPServer }
   > = {
+    // The Studio alias has its own protected resource but shares the dynamic
+    // issuer. Never route its requests through the workspace-key handler.
+    ...(studio ? {
+      '/api/mcp': {
+        middleware: createResourceMiddleware('/api/mcp', '/mcp-oauth-dynamic'),
+        mcpServer: oauthServer,
+      },
+    } : {}),
     // ChatGPT app submission (pre-defined client credentials, no DCR)
     '/mcp-oauth-chatgpt': { middleware: createResourceMiddleware('/mcp-oauth-chatgpt', '/mcp-oauth-chatgpt'), mcpServer: oauthServer },
     // Former ChatGPT path, kept for connectors that were created against it

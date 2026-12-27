@@ -10,6 +10,7 @@ import { localReviewMedia } from '../review-links/review-links.service';
 import { randomUUID } from 'node:crypto';
 import { SocialInput } from '../../../dtos/studio/studio.dto';
 import {
+  ActorScope,
   BrandScope,
   brand,
   channels,
@@ -88,6 +89,40 @@ export class StudioSocialService {
     private readonly status: StudioStatusService,
     private readonly assets: ReviewLinksRepository,
   ) {}
+  canReconnect(s: ActorScope) {
+    return (
+      process.env.MALI_CHANNEL_RECONNECT === 'true' &&
+      process.env.MALI_PRODUCTION === 'true' &&
+      process.env.MALI_PILOT === 'false' &&
+      ['ADMIN', 'SUPERADMIN'].includes(s.orgRole) &&
+      ['OWNER', 'MANAGER'].includes(s.role)
+    );
+  }
+
+  // Bind consent twice, including after the trip through the provider.
+  async connection(s: ActorScope, channel: string) {
+    if (!this.canReconnect(s)) throw new ForbiddenException();
+    const item = await this.store.read.integration.findFirst({
+      where: {
+        ...channels(s),
+        id: channel,
+        providerIdentifier: { in: ['instagram', 'youtube', 'gmb', 'x'] },
+        dataErasedAt: null,
+        organization: { deletedAt: null },
+      },
+      select: { id: true, providerIdentifier: true, updatedAt: true },
+    });
+    if (!item) throw new NotFoundException();
+    return {
+      org: s.organizationId,
+      profile: s.profileId,
+      operator: s.userId,
+      channel: item.id,
+      provider: item.providerIdentifier,
+      revision: item.updatedAt?.toISOString() ?? null,
+    };
+  }
+
   async published(s: BrandScope) {
     const list = await this.store.read.post.findMany({
       where: { ...posts(s), state: 'PUBLISHED' },

@@ -40,6 +40,7 @@ export type Channel = {
   postsSyncLastError: string | null;
 };
 export type Home = {
+  canReconnect?: boolean;
   profile: { id: string; name: string };
   channels: Channel[];
   role: string;

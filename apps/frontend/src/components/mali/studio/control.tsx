@@ -516,7 +516,20 @@ function ChannelActions({ c, data }: { c: Channel; data: Control }) {
           .join(' · ')}
       </p>
       {live ? (
-        <AccountReading c={c} />
+        <>
+          <AccountReading c={c} />
+          {home.canReconnect &&
+            ['instagram', 'youtube', 'gmb', 'x'].includes(c.providerIdentifier) && (
+              <form
+                action={'/reconectar/' + encodeURIComponent(home.profile.id) + '/' + encodeURIComponent(c.id)}
+                method="post"
+              >
+                <Button type="submit" icon={PlugZap}>
+                  {t('ms_prepare_new_connection', 'Review reconnection')}
+                </Button>
+              </form>
+            )}
+        </>
       ) : owned ? (
         <div className={s.actions}>
           <Button

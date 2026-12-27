@@ -1874,6 +1874,7 @@
   "ms_view_health": "View health",
   "ms_read_access": "Read only",
   "ms_read_intro": "Check real account data without publishing. The result shows when the account was checked.",
+  "ms_prepare_new_connection": "Review reconnection",
   "ms_read_now": "Check account",
   "ms_read_live": "Reading account…",
   "ms_read_ok": "Read access confirmed",

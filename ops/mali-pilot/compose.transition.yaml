@@ -1,0 +1,21 @@
+# Include only after verifying the private index against both databases.
+# Public routing and retirement of imported OAuth grants are independent.
+services:
+  channels:
+    environment:
+      MALI_MAINTENANCE_READ: "true"
+    volumes:
+      - type: bind
+        source: ./private/channels/maintenance
+        target: /run/maintenance
+        bind: { create_host_path: false }
+  gateway:
+    environment:
+      MALI_MCP_DIRECT: "true"
+      MALI_SHARED_LINKS: "true"
+    volumes:
+      - type: bind
+        source: ./private/links
+        target: /run/mali-links
+        read_only: true
+        bind: { create_host_path: false }

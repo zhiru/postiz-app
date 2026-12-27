@@ -1,8 +1,8 @@
 # Implantação e retorno do Mali Posts
 
-> Revisão em 2026-12-26T12:06:25Z
+> Revisão em 2026-12-27T02:19:43Z
 
-Procedimento para uma implantação autorizada. Use o inventário privado para localizar o ambiente real. Confirme o estado em execução, pois o nome de um diretório pode ser legado. O piloto isolado tem [instruções próprias](mali-compatibility-port.md).
+Procedimento para uma implantação autorizada. Use o inventário privado para localizar o ambiente real. Confirme o estado em execução, pois o nome de um diretório pode ser legado. Para a troca de instalação, siga também o [roteiro de transição](RUNBOOK-transition.md). O piloto isolado tem [instruções próprias](mali-compatibility-port.md).
 
 ## Preparar
 

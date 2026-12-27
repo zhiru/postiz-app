@@ -1586,6 +1586,7 @@
   "ms_view_health": "Ver saúde",
   "ms_read_access": "Somente leitura",
   "ms_read_intro": "Consulte dados reais da conta sem publicar. O resultado mostra a hora da consulta.",
+  "ms_prepare_new_connection": "Rever reconexão",
   "ms_read_now": "Consultar conta",
   "ms_read_live": "Consultando conta…",
   "ms_read_ok": "Leitura confirmada",

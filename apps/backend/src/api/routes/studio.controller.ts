@@ -144,7 +144,19 @@ export class StudioController {
       profile: { id: profile.id, name: profile.name },
       channels,
       role: s.role,
+      canReconnect: this.social.canReconnect(s),
     };
+  }
+  @Get('/connection/:id')
+  @ProfileManage()
+  @Header('Cache-Control', 'private, no-store')
+  connection(@Actor() s: ActorScope, @Param('id') id: string) {
+    return this.social.connection(s, id);
+  }
+  @Get('/shared/:id')
+  @Header('Cache-Control', 'private, no-store')
+  shared(@Actor() s: ActorScope, @Param('id') id: string) {
+    return this.reviews.shared(s, id);
   }
   @Get('/reviews')
   @ProfileManage()

@@ -215,7 +215,18 @@ const providers = {
       list.payload?.some((x) => String(x.id) === a.inbox) ? 'ok' : 'forbidden',
     );
   },
-  async x(a) {
+  async x(a, call) {
+    if (a.authorization === 'oauth2') {
+      const { data } = await call(
+        'https://api.x.com/2/users/me?user.fields=public_metrics',
+        bearer(a.token),
+      );
+      if (data?.id !== a.subject) return result('mismatch');
+      return result('ok', {
+        publications: count(data.public_metrics?.tweet_count),
+        audience: count(data.public_metrics?.followers_count),
+      });
+    }
     const client = new TwitterApi({
       appKey: a.clientId,
       appSecret: a.clientSecret,

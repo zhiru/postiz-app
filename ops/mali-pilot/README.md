@@ -242,3 +242,13 @@ For OAuth clients migrated from another installation, set
 a path. Keep revocation checks active there while imported grants depend on
 it. See [the connector contract](../../docs/integrations/INTEGRATION-chatgpt.md)
 and [negative checks](../../docs/operations/RUNBOOK-diagnostics.md).
+
+### Optional transition utilities
+
+Read the [transition runbook](../../docs/operations/RUNBOOK-transition.md)
+before selecting any overlay. The default stack does not change ownership
+of collectors or retire imported grants. A private index is required for
+shared links. Provider reconnection writes a sealed candidate only. Keep
+the live vault outside that service. Use the isolated fixtures for tests.
+Configuration generation, deployment, user consent and retirement of the
+old service are separate actions.

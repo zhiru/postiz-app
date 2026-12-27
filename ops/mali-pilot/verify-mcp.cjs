@@ -29,6 +29,7 @@ Object.assign(process.env, {
   MALI_PRODUCTION: 'true',
   MALI_PILOT: 'false',
   MALI_STUDIO_MCP: 'true',
+  MALI_MCP_DIRECT: 'true',
   PILOT_DB: 'postqueen_qa',
   PILOT_ORIGIN: origin,
   PILOT_PROFILE: randomUUID(),
@@ -182,6 +183,14 @@ async function run() {
     true,
   );
   assert.equal(checks, 2);
+  process.env.MALI_MCP_RETIRED_SOURCE = 'true';
+  try {
+    const offline = () => assert.fail('unexpected legacy request');
+    assert.equal(await studioGrant(db, migrated, token, offline), false);
+    assert.equal(await studioGrant(db, grant, token, offline), true);
+  } finally {
+    delete process.env.MALI_MCP_RETIRED_SOURCE;
+  }
   console.log('PKCE, single use and legacy revocations OK');
   const extra = require('./verify-studio-tools.cjs');
   const services = await extra.init({
@@ -252,11 +261,11 @@ async function run() {
     );
     assert.equal(consent.status, 303);
     assert.ok(consent.headers.get('location').includes('ir=oauth&'));
-    const call = async (method, params = {}, status = 200, endpoint = path) => {
+    const call = async (method, params = {}, status = 200, endpoint = path, access = token) => {
       const reply = await realFetch(root + endpoint, {
         method: 'POST',
         headers: {
-          authorization: 'Bearer ' + token,
+          authorization: 'Bearer ' + access,
           'content-type': 'application/json',
           cookie: 'nothing=private',
           accept: 'application/json, text/event-stream',
@@ -295,6 +304,77 @@ async function run() {
       clientInfo: { name: 'fixture', version: '1.0' },
     });
     const discovered = (await call('tools/list')).tools;
+    const alias = '/api/mcp';
+    for (const path of ['/api/oauth/userinfo','/api/mcp/key','/api/mcp?token=fake',
+      '/.well-known/oauth-authorization-server','/.well-known/openid-configuration'])
+      assert.equal((await realFetch(root+path)).status,404);
+    const direct = await call('tools/list', {}, 200, alias);
+    assert.deepEqual(direct.tools.map(t => t.name), discovered.map(t => t.name));
+    const anonymous = await realFetch(root + alias);
+    assert.equal(anonymous.status, 401);
+    const discovery = '/.well-known/oauth-protected-resource' + alias;
+    assert.ok(anonymous.headers.get('www-authenticate').includes(origin + discovery));
+    const resource = await (await realFetch(root + discovery)).json();
+    assert.equal(resource.resource, origin + alias);
+    assert.deepEqual(resource.authorization_servers, [issuer]);
+    assert.equal((await realFetch(root + alias, {
+      headers: { authorization: 'Bearer ' + 'a'.repeat(64) },
+    })).status, 401);
+    // Exercise the actual loopback and issuer checks with disposable clients.
+    const agent = require('./connect-agent.cjs');
+    const agentOrigin = 'https://posts.grupomali.com.br';
+    const agentIssuer = agentOrigin + path;
+    const clientCall = async (url, init) => {
+      assert.equal(new URL(url).origin, agentOrigin);
+      assert.equal(init.redirect, 'error');
+      const payload = JSON.parse(init.body);
+      switch (new URL(url).pathname) {
+        case '/api/oauth/register':
+          return Response.json(await oauth.registerDynamicClient(payload));
+        case '/api/oauth/token':
+          return Response.json(await oauth.exchangeCodeForToken(payload.code,
+            payload.client_id, undefined, payload.code_verifier, payload.redirect_uri));
+        case alias:
+        case path:
+          return realFetch(root+new URL(url).pathname,init);
+        default: assert.fail('unexpected destination');
+      }
+    };
+    for (const allowed of [true,false]) {
+      let persisted, issued;
+      const approve = async (link) => {
+        const params = Object.fromEntries(new URL(link).searchParams);
+        assert.equal(new URL(link).origin, agentOrigin);
+        assert.equal(new URL(params.redirect_uri).hostname, '127.0.0.1');
+        const pkce = { codeChallenge:params.code_challenge, codeChallengeMethod:params.code_challenge_method,redirectUri:params.redirect_uri };
+        const registered = await oauth.validateAuthorizationRequest(params.client_id, pkce);
+        issued = registered.id;
+        const code = await oauth.createAuthorizationCode(issued,u.id,oid,pkce);
+        const input = { state:params.state, iss:agentIssuer, code };
+        const hit = async (data) =>
+          (await realFetch(params.redirect_uri+'?'+new URLSearchParams({...input,...data}))).status;
+        assert.equal(await hit({state:'other'}),400);
+        assert.equal(await hit({iss:agentOrigin}),400);
+        assert.equal(await hit({}),allowed ? 200 : 403);
+      };
+      let done;
+      const linked = agent.connect({
+        read: () => ({brands:[allowed ? b.id : otherb.id]}),
+        write: (file, value) => { assert.equal(file,'agent.json'); persisted=value; },
+      }, (url) => (done=approve(url)), clientCall);
+      if (allowed) {
+        await linked;
+        await agent.checkAccess(clientCall, alias, persisted.access_token, [b.id]);
+      } else {
+        await assert.rejects(linked,/authorization-denied/);
+        assert(!persisted);
+      }
+      await done;
+      const grant = await db.oAuthAuthorization.findFirstOrThrow({where:{oauthAppId:issued}});
+      await oauth.revokeApp(u.id,grant.id);
+      if (persisted) await assert.rejects(agent.checkAccess(clientCall,alias,persisted.access_token,[b.id]));
+    }
+    console.log('OK agent PKCE, loopback, expected brands and revocation');
     const names = discovered.map((x) => x.name);
     const descriptor = (name) => discovered.find((t) => t.name === name);
     assert.equal(
@@ -751,8 +831,41 @@ async function run() {
       data: { revokedAt: new Date() },
     });
     await call('tools/list', {}, 401);
+    await call('tools/list', {}, 401, alias);
     await deniedTransfer();
     assert.equal((await push(widget.uploadHeaders, widget)).status, 400);
+
+    // Re-consent updates the same imported row, including a new encrypted
+    // token. A failed or expired exchange must not revive its previous token.
+    await db.oAuthAuthorization.update({
+      where: { id: grant.id }, data: { id: migrated.id, revokedAt: null },
+    });
+    process.env.MALI_MCP_RETIRED_SOURCE = 'true';
+    try {
+      const { verifyAccess } = require('./check-copy.cjs');
+      assert.equal((await verifyAccess(db,oid)).imported,1);
+      await call('tools/list', {}, 401, alias);
+      const next = await oauth.createAuthorizationCode(client.id, u.id, oid, pkce);
+      await call('tools/list', {}, 401);
+      const fresh = (await oauth.exchangeCodeForToken(
+        next, appId, undefined, verifier, callback,
+      )).access_token;
+      assert.notEqual(fresh, token);
+      const audit=await verifyAccess(db,oid);
+      assert.equal(audit.imported,0);
+      assert.equal(audit.native,1);
+      assert.equal(audit.ineligible,0);
+      await call('tools/list', {}, 401, alias);
+      await call('tools/list', {}, 200, alias, fresh);
+      await call('tools/list', {}, 200, path, fresh);
+      await oauth.revokeApp(u.id, migrated.id);
+      await call('tools/list', {}, 401, alias, fresh);
+      await call('tools/list', {}, 401, path, fresh);
+      await deniedTransfer();
+    } finally {
+      delete process.env.MALI_MCP_RETIRED_SOURCE;
+    }
+    console.log('OK re-consent, retired source, native token, direct route and revocation');
     console.log(
       'OK HTTP discovery, MCP initialize, tools, read, draft retry, forbidden send, brand, tenant, role, revocation',
     );

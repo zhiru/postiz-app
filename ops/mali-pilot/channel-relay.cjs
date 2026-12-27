@@ -388,6 +388,8 @@ if (require.main === module) {
       const { listen } = require('./studio-outlet.cjs');
       const { social } = require('./studio-social.cjs');
       listen('/run/read/mcp.sock', social(accounts, graph));
+      if (process.env.MALI_MAINTENANCE_READ === 'true')
+        listen('/run/maintenance/read.sock', social(accounts, graph, fetch, true));
     }
     for (const deliver of [false, true]) {
       const path = '/run/' + (deliver ? 'deliver' : 'read') + '/relay.sock';

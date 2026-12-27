@@ -66,6 +66,25 @@ export class ReviewLinksRepository {
       paths.filter((_, i) => variants[i].some((path) => known.has(path))),
     );
   }
+  shared(s: BrandScope, id: string) {
+    return this.store.read.post.findFirst({
+      where: {
+        id,
+        organizationId: s.organizationId,
+        profileId: s.profileId,
+        profile: { organizationId: s.organizationId, deletedAt: null },
+        integration: { organizationId: s.organizationId, profileId: s.profileId, deletedAt: null },
+        deletedAt: null,
+        remoteDeletedAt: null,
+        parentPostId: null,
+        state: { in: ['PUBLISHED', 'DRAFT', 'QUEUE', 'ERROR'] },
+      },
+      select: {
+        id: true, title: true, content: true, image: true, state: true,
+        integration: { select: { id: true, name: true } },
+      },
+    });
+  }
   async load(s: BrandScope, postId?: string) {
     return this.store.read.post.findMany({
       where: {
