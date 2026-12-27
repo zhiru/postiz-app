@@ -55,7 +55,11 @@ function rotate(kind, accounts, candidate, policy, now = Date.now()) {
     assert(
       prior.provider === (b.provider === 'gmb' ? 'googleSetup' : b.provider),
     );
-    if (b.provider === 'gmb') assert(prior.location === candidate.location);
+    if (b.provider === 'gmb')
+      assert(
+        prior.location === candidate.location &&
+          candidate.location === a.location,
+      );
     next.clientSecret = config.clientSecret;
     next.refresh = candidate.refresh;
     delete next.token;

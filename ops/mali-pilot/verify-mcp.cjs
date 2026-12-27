@@ -371,7 +371,15 @@ async function run() {
       }
       await done;
       const grant = await db.oAuthAuthorization.findFirstOrThrow({where:{oauthAppId:issued}});
+      const { verifyAccess } = require('./check-copy.cjs');
+      const beforeRevoke = await verifyAccess(db,oid);
+      assert.equal(beforeRevoke.native,2);
+      assert.equal(beforeRevoke.dynamicHolders,1);
       await oauth.revokeApp(u.id,grant.id);
+      const afterRevoke = await verifyAccess(db,oid);
+      assert.equal(afterRevoke.revoked, beforeRevoke.revoked+1);
+      assert.equal(afterRevoke.native,1);
+      assert.equal(afterRevoke.dynamicHolders,1);
       if (persisted) await assert.rejects(agent.checkAccess(clientCall,alias,persisted.access_token,[b.id]));
     }
     console.log('OK agent PKCE, loopback, expected brands and revocation');
@@ -861,6 +869,13 @@ async function run() {
       await oauth.revokeApp(u.id, migrated.id);
       await call('tools/list', {}, 401, alias, fresh);
       await call('tools/list', {}, 401, path, fresh);
+      // Beginning another consent and leaving it unfinished must not
+      // restore a revoked native grant.
+      await oauth.createAuthorizationCode(client.id, u.id, oid, pkce);
+      await call('tools/list', {}, 401, alias, fresh);
+      const pending=await verifyAccess(db,oid);
+      assert.equal(pending.withoutToken,1);
+      assert.equal(pending.dynamicHolders,0);
       await deniedTransfer();
     } finally {
       delete process.env.MALI_MCP_RETIRED_SOURCE;

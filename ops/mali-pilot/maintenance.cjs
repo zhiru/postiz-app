@@ -270,7 +270,12 @@ async function review(client, spec, evidence, approval, now = Date.now()) {
   return client.$transaction(
     async (db) => {
       const { channels, workflows, flags } = await inventory(db, spec, now);
-      if (!evidence) return { workflows, flags };
+      if (evidence == null && approval == null)
+        return { mode: 'audit', workflows, flags };
+      guard(
+        evidence && Array.isArray(evidence.collected),
+        'invalid-observation',
+      );
       const { at, collected } = evidence;
       guard(
         evidence.scope === digest(spec) &&
@@ -507,7 +512,13 @@ async function review(client, spec, evidence, approval, now = Date.now()) {
         }
         await quiet(db, spec);
       }
-      return { counts, fingerprint, workflows, flags };
+      return {
+        mode: approval ? 'applied' : 'plan',
+        counts,
+        fingerprint,
+        workflows,
+        flags,
+      };
     },
     { isolationLevel: 'Serializable', timeout: 90000 },
   );
@@ -524,22 +535,29 @@ async function run([mode, dir, ...more], db) {
   if (mode === 'collect') {
     const data = await collect(db, spec);
     io.write('observed.json', data);
-    return { observed: data.collected.length };
+    return { mode: 'collected', observed: data.collected.length };
   }
+  const observation = io.read('observed.json');
+  guard(
+    observation && Array.isArray(observation.collected),
+    'invalid-observation',
+  );
+  const approval = mode === 'apply' ? io.read('handoff.json') : null;
   if (mode === 'apply') {
     guard(
-      process.env.MALI_MAINTENANCE_OWNER === 'destination' &&
+      approval &&
+        approval.owner === 'destination' &&
+        approval.legacyCollectors === 0 &&
+        Number.isSafeInteger(approval.checkedAt) &&
+        typeof approval.fingerprint === 'string' &&
+        /^[a-f0-9]{64}$/.test(approval.fingerprint) &&
+        process.env.MALI_MAINTENANCE_OWNER === 'destination' &&
         !process.env.RUN_CRON,
       'handoff-required',
     );
     io.write('attempt.json', { at: Date.now() });
   }
-  return review(
-    db,
-    spec,
-    io.read('observed.json'),
-    mode === 'apply' ? io.read('handoff.json') : null,
-  );
+  return review(db, spec, observation, approval);
 }
 
 if (require.main === module) {

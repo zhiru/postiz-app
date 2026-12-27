@@ -8,7 +8,7 @@ async function fixtures(db) {
   const makeOrg = () => db.organization.create({ data: { name: 'Fixture' } });
   const src = await makeOrg(),
     dest = await makeOrg();
-  async function channel(org, name) {
+  async function channel(org, name, internalId = randomUUID()) {
     const profile = await db.profile.create({
       data: { organizationId: org.id, name, slug: randomUUID() },
     });
@@ -21,13 +21,13 @@ async function fixtures(db) {
         providerIdentifier: 'instagram',
         type: 'social',
         token: 'fixture-only',
-        internalId: randomUUID(),
+        internalId,
         createdAt: stamp,
       },
     });
   }
   const old = await channel(src, 'blue');
-  const blue = await channel(dest, 'blue');
+  const blue = await channel(dest, 'blue', old.internalId);
   const red = await channel(dest, 'red');
   const post = (c, state, content, settings = {}) =>
     db.post.create({
@@ -182,6 +182,42 @@ async function maintenance(db, fx) {
   assert.equal(audit.workflows.refreshTokensCronWorkflow.refreshed, 0);
   const evidence = await collect(db, spec, now, read);
   const plan = await review(db, spec, evidence, null, now);
+  assert.equal(plan.mode, 'plan');
+  const fs = require('node:fs');
+  const dir = fs.mkdtempSync('/tmp/mali-guard-');
+  const put = (key, value) =>
+    fs.writeFileSync(dir + '/' + key + '.json', JSON.stringify(value), {
+      mode: 0o600,
+    });
+  put('scope', spec);
+  for (const invalid of [null, false]) {
+    for (const key of ['observed', 'handoff']) {
+      put('observed', key === 'observed' ? invalid : evidence);
+      put('handoff', key === 'handoff' ? invalid : {});
+      const cli = require('node:child_process').spawnSync(
+        process.execPath,
+        [require.resolve('./maintenance.cjs'), 'apply', dir],
+        {
+          env: {
+            ...process.env,
+            RUN_CRON: '',
+            MALI_MAINTENANCE_OWNER: 'destination',
+          },
+          encoding: 'utf8',
+        },
+      );
+      assert.equal(cli.status, 1);
+      assert.match(
+        cli.stderr,
+        key === 'observed' ? /invalid-observation/ : /handoff-required/,
+      );
+      assert.equal(cli.stdout, '');
+      assert(!fs.existsSync(dir + '/attempt.json'));
+    }
+  }
+  for (const name of ['scope', 'observed', 'handoff'])
+    fs.unlinkSync(dir + '/' + name + '.json');
+  fs.rmdirSync(dir);
   assert.deepEqual(plan.counts, {
     post: 1,
     socialComments: 2,
@@ -222,7 +258,10 @@ async function maintenance(db, fx) {
     /active-work/,
   );
   await db.flow.update({ where: { id: flow.id }, data: { status: 'PAUSED' } });
-  await review(db, spec, evidence, approved, now);
+  assert.equal(
+    (await review(db, spec, evidence, approved, now)).mode,
+    'applied',
+  );
   const next = await review(db, spec, evidence, null, now);
   assert.deepEqual(Object.values(next.counts), [0, 0, 0, 0]);
   const imported = await db.post.findFirstOrThrow({
@@ -275,6 +314,45 @@ async function verify(db, n) {
       ),
     );
   assert.equal(cmd('source', 'capture').captured, 2);
+  const saved = fs.readFileSync(dir + '/snapshot.json', 'utf8');
+  assert(!saved.includes('?private') && !saved.includes(fx.old.internalId));
+  // Same handle and org, different provider identity. Block absent or stale
+  // attestations even when every post would otherwise match.
+  const alternate = randomUUID();
+  await db.integration.update({
+    where: { id: blue.id },
+    data: { internalId: alternate },
+  });
+  await assert.rejects(reconcile(db, data), /channel-identity-conflict/);
+  const remapped = structuredClone(data);
+  const { digest } = require('./transition-data.cjs');
+  remapped.spec.channels[0].binding = {
+    source: digest([
+      'mali-channel-v1',
+      fx.src.id,
+      fx.old.profileId,
+      fx.old.id,
+      'instagram',
+      fx.old.internalId,
+      fx.old.createdAt,
+    ]),
+    target: digest([
+      'mali-channel-v1',
+      dest.id,
+      blue.profileId,
+      blue.id,
+      'instagram',
+      alternate,
+      blue.createdAt,
+    ]),
+  };
+  assert.equal((await reconcile(db, remapped)).stats.matched, 2);
+  remapped.spec.channels[0].binding.source = 'f'.repeat(64);
+  await assert.rejects(reconcile(db, remapped), /channel-identity-conflict/);
+  await db.integration.update({
+    where: { id: blue.id },
+    data: { internalId: blue.internalId },
+  });
   assert.equal(cmd('target', 'plan').fingerprint, action.fingerprint);
   assert.deepEqual(action.stats, {
     matched: 2,
@@ -307,6 +385,9 @@ async function verify(db, n) {
   const bad = structuredClone(data);
   bad.points[0].postId = extra.id;
   await assert.rejects(reconcile(db, bad), /post-and-channel-conflict/);
+  const wrongMedia = structuredClone(data);
+  wrongMedia.points[0].remoteId = '67890123';
+  await assert.rejects(reconcile(db, wrongMedia), /metric-post-conflict/);
   const outside = structuredClone(data);
   outside.days[0].updatedAt = '2025-01-01T00:00:00.000Z';
   await assert.rejects(reconcile(db, outside), /outside-snapshot/);
@@ -435,6 +516,20 @@ async function verify(db, n) {
   await maintenance(db, fx);
   const { verifyCopy } = require('./check-copy.cjs');
   const copy = await verifyCopy(db, spec);
+  const metric = await db.maliPostMetricSnapshot.findFirstOrThrow({
+    where: { integrationId: blue.id },
+  });
+  const patchMetric = (metrics) =>
+    db.maliPostMetricSnapshot.update({
+      where: { id: metric.id },
+      data: { metrics },
+    });
+  await patchMetric({ changed: 9 });
+  const changedCopy = await verifyCopy(db, spec);
+  assert.deepEqual(changedCopy.counts, copy.counts);
+  assert.notEqual(changedCopy.comparison, copy.comparison);
+  await patchMetric(metric.metrics);
+  assert.deepEqual(await verifyCopy(db, spec), copy);
   assert.equal(copy.counts.linkedComments, 3);
   assert.equal(copy.counts.posts, 4);
   assert.equal(copy.counts.queue, 0);

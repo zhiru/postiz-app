@@ -18,22 +18,29 @@ async function verifyAccess(db, org) {
       role: { in: ['ADMIN', 'SUPERADMIN'] },
       user: { activated: true },
     },
-    select: { userId: true },
+    select: { userId: true, role: true },
+    orderBy: { userId: 'asc' },
   });
   const brands = await db.profile.findMany({
     where: { organizationId: org, deletedAt: null },
     select: {
+      id: true,
       members: {
         where: { role: { in: ['OWNER', 'MANAGER'] } },
-        select: { userId: true },
+        select: { userId: true, role: true },
+        orderBy: { userId: 'asc' },
       },
     },
+    orderBy: { id: 'asc' },
   });
   const grants = await db.oAuthAuthorization.findMany({
-    where: { organizationId: org, revokedAt: null, accessToken: { not: null } },
+    where: { organizationId: org },
+    orderBy: { id: 'asc' },
     select: {
       id: true,
       accessToken: true,
+      revokedAt: true,
+      oauthAppId: true,
       userId: true,
       oauthApp: { select: { dynamic: true, deletedAt: true } },
     },
@@ -49,12 +56,29 @@ async function verifyAccess(db, org) {
       )
       .map((m) => m.userId),
   );
-  const stats = { imported: 0, native: 0, other: 0, ineligible: 0 };
+  const owners = new Set();
+  const stats = {
+    imported: 0,
+    native: 0,
+    other: 0,
+    ineligible: 0,
+    revoked: 0,
+    withoutToken: 0,
+  };
   for (const item of grants) {
+    if (item.revokedAt) {
+      stats.revoked++;
+      continue;
+    }
+    if (!item.accessToken) {
+      stats.withoutToken++;
+      continue;
+    }
     if (!item.oauthApp.dynamic) {
       stats.other++;
       continue;
     }
+    owners.add(item.userId);
     if (item.id === importedGrantId(item.accessToken)) stats.imported++;
     else stats.native++;
     if (item.oauthApp.deletedAt || !eligible.has(item.userId))
@@ -62,9 +86,39 @@ async function verifyAccess(db, org) {
   }
   return {
     eligibleAdministrators: eligible.size,
+    dynamicHolders: owners.size,
+    comparison: digest([membership, brands, grants]),
     brands: brands.length,
     ...stats,
   };
+}
+
+// Hash the actual row values in PostgreSQL, in a stable order. A changed
+// metric or body must invalidate the proof without exporting sensitive rows.
+// Only fixed table names and bound scope parameters are used.
+async function contentStamp(db, org, channels) {
+  const [row] = await db.$queryRaw`
+    WITH items AS (
+      SELECT 'point' AS kind, p.id, sha256(convert_to(to_jsonb(p)::text, 'UTF8')) AS hash
+        FROM "PostMetricSnapshot" p
+        WHERE p."organizationId"=${org} AND p."integrationId"=ANY(${channels}::text[])
+      UNION ALL
+      SELECT 'day', d.id, sha256(convert_to(to_jsonb(d)::text, 'UTF8'))
+        FROM "IntegrationAnalytics" d
+        WHERE d."organizationId"=${org} AND d."integrationId"=ANY(${channels}::text[])
+      UNION ALL
+      SELECT 'note', n.id, sha256(convert_to(to_jsonb(n)::text, 'UTF8'))
+        FROM "SocialComments" n
+        WHERE n."organizationId"=${org} AND n."integrationId"=ANY(${channels}::text[])
+      UNION ALL
+      SELECT 'post', q.id, sha256(convert_to(to_jsonb(q)::text, 'UTF8'))
+        FROM "Post" q
+        WHERE q."organizationId"=${org} AND q."integrationId"=ANY(${channels}::text[])
+    )
+    SELECT encode(sha256(COALESCE(string_agg(hash,''::bytea ORDER BY kind COLLATE "C",id COLLATE "C"),''::bytea)), 'hex') AS value
+      FROM items`;
+  guard(/^[a-f0-9]{64}$/.test(row.value), 'invalid-copy');
+  return row.value;
 }
 
 async function verifyCopy(client, spec) {
@@ -80,7 +134,13 @@ async function verifyCopy(client, spec) {
           organization: { deletedAt: null },
           clientProfile: { organizationId: org, deletedAt: null },
         },
-        select: { id: true, providerIdentifier: true, profileId: true },
+        select: {
+          id: true,
+          providerIdentifier: true,
+          profileId: true,
+          internalId: true,
+        },
+        orderBy: { id: 'asc' },
       });
       guard(
         channels.length === mapping.size &&
@@ -120,6 +180,7 @@ async function verifyCopy(client, spec) {
       ).length;
       const flows = await db.flow.findMany({
         where: { organizationId: org, deletedAt: null },
+        orderBy: { id: 'asc' },
         select: {
           id: true,
           status: true,
@@ -171,7 +232,11 @@ async function verifyCopy(client, spec) {
         waiting,
         reviews,
       };
-      return { counts, comparison: digest([counts, posts, linked]) };
+      const contents = await contentStamp(db, org, [...mapping.keys()]);
+      return {
+        counts,
+        comparison: digest([counts, channels, flows, posts, linked, contents]),
+      };
     },
     { isolationLevel: 'RepeatableRead', timeout: 60000 },
   );

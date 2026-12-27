@@ -212,6 +212,11 @@ for (const provider of ['instagram', 'youtube', 'gmb', 'x']) {
           : { clientId: '12345678' }),
         ...(provider === 'gmb' ? { location: f.account.location } : {}),
       };
+      if (provider === 'gmb') {
+        const moved = structuredClone(f.policy);
+        moved.accounts[0].location = '87654321';
+        assert.throws(() => rotate('reader', [row], f.received[0], moved));
+      }
       const next = rotate('reader', [row], f.received[0], f.policy);
       assert.equal(row.token, 'original');
       assert.equal(next[0].subject, row.subject);

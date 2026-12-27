@@ -90,6 +90,7 @@ async function snapshot(db, spec, source) {
       id: true,
       profileId: true,
       providerIdentifier: true,
+      internalId: true,
       profile: true,
       inBetweenSteps: true,
       createdAt: true,
@@ -151,12 +152,29 @@ async function snapshot(db, spec, source) {
     { ...comments, postId: true },
     source ? { updatedAt: window } : {},
   );
+  // Strip URL parameters before a snapshot can be persisted, including
+  // on the target so the comparison is stable when a link is refreshed.
+  for (const note of notes) {
+    if (note.permalink) note.permalink = note.permalink.split(/[?#]/)[0];
+  }
   for (const batch of [posts, points, days, notes])
     guard(batch.length <= 50000, 'split-window');
   const identities = rows
     .map((r) => ({
       id: r.id,
       pending: r.inBetweenSteps,
+      subject: r.internalId
+        ? digest([r.providerIdentifier, r.internalId])
+        : null,
+      binding: digest([
+        'mali-channel-v1',
+        org,
+        r.profileId,
+        r.id,
+        r.providerIdentifier,
+        r.internalId,
+        r.createdAt,
+      ]),
       profile: r.profile ? digest(r.profile) : null,
       createdAt: r.createdAt,
     }))
@@ -189,6 +207,15 @@ function pairPosts(original, local) {
     guard(
       a &&
         b &&
+        a.subject &&
+        b.subject &&
+        // A handle is not an identity. For a transformed identifier compare
+        // both endpoints with the independently approved migration manifest.
+        ((a.subject === b.subject && !c.binding) ||
+          (c.binding?.source === a.binding &&
+            c.binding?.target === b.binding &&
+            /^[a-f0-9]{64}$/.test(a.binding) &&
+            /^[a-f0-9]{64}$/.test(b.binding))) &&
         ((a.profile && a.profile === b.profile) ||
           (!a.profile &&
             a.pending &&
@@ -359,6 +386,7 @@ function plan(original, local) {
   );
   const { mapping, org } = scope(original.spec, true);
   const posts = new Map(links.map((p) => [p.from, p]));
+  const sources = new Map(original.posts.map((p) => [p.id, p]));
   function target(x) {
     const channel = mapping.get(x.integrationId);
     const post = posts.get(x.postId);
@@ -382,6 +410,13 @@ function plan(original, local) {
     metricId,
     (x) => {
       const mapped = target(x);
+      const post = sources.get(x.postId);
+      guard(
+        post &&
+          post.state === 'PUBLISHED' &&
+          (post.externalId === x.remoteId || post.releaseId === x.remoteId),
+        'metric-post-conflict',
+      );
       guard(
         x.profileId === mapping.get(x.integrationId).oldBrand &&
           typeof x.remoteId === 'string' &&

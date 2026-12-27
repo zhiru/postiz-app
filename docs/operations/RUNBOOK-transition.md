@@ -1,6 +1,6 @@
 # Transição do Postiz para o Mali Posts
 
-> Revisão em 2026-12-27T02:18:30Z
+> Revisão em 2026-12-27T02:26:25Z
 
 Este procedimento prepara uma troca reversível. **A origem continua atendendo.** Felipe decide cada mudança em produção e a retirada posterior. O [plano](../plans/PLAN-migration.md) separa provas locais, consentimentos e resultados observados. Use o [procedimento de implantação](RUNBOOK-release.md) para conferir versões, autorização, filas e retorno.
 
@@ -8,7 +8,7 @@ Trabalhe no contêiner da tarefa, na raiz do repositório. Os comandos abaixo us
 
 ## Antes da primeira mudança
 
-> Revisão em 2026-12-27T02:18:30Z
+> Revisão em 2026-12-27T02:26:25Z
 
 1. Registre a revisão, as versões em execução, a configuração de rotas, os consumidores por caminho e os serviços protegidos. Identifique o controlador de cada coleta. Separe os ambientes de operação e revisão.
 2. Confira que não há publicação em fila, recorrência, reserva em curso ou automação ativa. Preserve os recibos, retornos pendentes, regras pausadas e histórico. Nunca reinjete execuções antigas.
@@ -17,7 +17,7 @@ Trabalhe no contêiner da tarefa, na raiz do repositório. Os comandos abaixo us
 
 ## 1. Acessos do ChatGPT
 
-> Revisão em 2026-12-27T02:18:30Z
+> Revisão em 2026-12-27T02:26:25Z
 
 - Confira as concessões importadas, revogadas, locais e inelegíveis com [check-copy.cjs](../../ops/mali-pilot/check-copy.cjs). Preserve a verificação na origem enquanto houver acessos importados necessários. Conte usuários distintos separadamente de concessões.
 - Registre o cliente no destino e obtenha novo consentimento por titular, com PKCE. Valide a descoberta de `/mcp-oauth-dynamic`, as marcas permitidas e uma leitura de calendário. Confirme que a API recusa o acesso a outra marca. Não use chaves de organização para simular o usuário.
@@ -25,7 +25,7 @@ Trabalhe no contêiner da tarefa, na raiz do repositório. Os comandos abaixo us
 
 ## 2. Cliente do agente e rota direta
 
-> Revisão em 2026-12-27T02:18:30Z
+> Revisão em 2026-12-27T02:26:25Z
 
 A rota `/api/mcp` precisa aceitar o cliente do agente com as permissões do estúdio. O gateway com `MALI_MCP_DIRECT=true` separa o token individual da sessão do painel. A chave antiga da organização não é aceita. Preserve a conexão atual até validar a substituta.
 
@@ -35,7 +35,7 @@ A rota `/api/mcp` precisa aceitar o cliente do agente com as permissões do est�
 
 ## 3. Canais, retornos e eventos
 
-> Revisão em 2026-12-27T02:18:30Z
+> Revisão em 2026-12-27T02:26:25Z
 
 Com `MALI_CHANNEL_RECONNECT=true` no gateway e backend, um administrador com gestão da marca pode revisar a reconexão de um canal existente. Verifique antes as URLs registradas no provedor e mantenha os retornos antigos. A rota nova aceita apenas um desafio próprio, vinculado à sessão, marca, operador e canal. Reconfira permissões no retorno. Uma conta diferente, negação, erro, expiração ou repetição não deve substituir a atual.
 
@@ -46,7 +46,7 @@ Com `MALI_CHANNEL_RECONNECT=true` no gateway e backend, um administrador com ges
 
 ## 4. Coletas com um único responsável
 
-> Revisão em 2026-12-27T02:18:30Z
+> Revisão em 2026-12-27T02:26:25Z
 
 [maintenance.cjs](../../ops/mali-pilot/maintenance.cjs) executa uma rodada manual. Use o mesmo escopo privado da conciliação e apenas o banco de destino. A rotina não agenda tarefas nem controla o Temporal. Enquanto a origem for responsável, mantenha as escritas de manutenção do destino bloqueadas.
 
@@ -59,11 +59,11 @@ Com `MALI_CHANNEL_RECONNECT=true` no gateway e backend, um administrador com ges
 
 Execute `node ops/mali-pilot/maintenance.cjs audit DIR`. Para ensaiar as coletas autorizadas, use `collect DIR` com o socket de leitura e depois `plan DIR` sobre `observed.json`. Verifique a cobertura dos canais, os dados encontrados e as exclusões. A rodada não substitui coletas de outros provedores, a renovação automática ou o envio de e-mail. Decida separadamente quais rotinas continuarão necessárias.
 
-A aplicação de uma rodada exige confirmação externa de que os coletores equivalentes na origem já pararam. Confira os dois ambientes imediatamente antes e depois. Só nesse cenário, com autorização, use `MALI_MAINTENANCE_OWNER=destination`, `RUN_CRON` ausente e `handoff.json` com `owner` igual a `destination`, `legacyCollectors` zero, `checkedAt` em milissegundos nos últimos cinco minutos e `fingerprint` do plano. O comando `apply DIR` registra uma tentativa exclusiva por diretório. A declaração do operador não é uma trava distribuída. Se o resultado for incerto, confira os registros antes de outra rodada. Não mantenha dois executores.
+A aplicação de uma rodada exige confirmação externa de que os coletores equivalentes na origem já pararam. Confira os dois ambientes imediatamente antes e depois. Só nesse cenário, com autorização, use `MALI_MAINTENANCE_OWNER=destination`, `RUN_CRON` ausente e `handoff.json` com `owner` igual a `destination`, `legacyCollectors` zero, `checkedAt` em milissegundos nos últimos cinco minutos e `fingerprint` do plano. O comando `apply DIR` registra uma tentativa exclusiva por diretório. A declaração do operador não é uma trava distribuída. Arquivos ausentes, nulos ou inválidos não comprovam uma transferência. Só aceite uma escrita com o modo `applied` e uma nova leitura dos registros. Se o resultado for incerto, confira os registros antes de outra rodada. Não mantenha dois executores.
 
 ## 5. Links e autorização por marca
 
-> Revisão em 2026-12-27T02:18:30Z
+> Revisão em 2026-12-27T02:26:25Z
 
 Gere o índice durante a conciliação antes de mudar a rota. Monte **somente** `index.json` no diretório privado de links do gateway, em leitura. Com `MALI_SHARED_LINKS=true`, o caminho `/p/ID?share=true` usa o ID anterior ou atual. O índice inclui itens exclusivos do destino. Uma colisão bloqueia a geração. A API confere a associação atual entre organização, membro, marca, canal e publicação. O índice não concede acesso.
 
@@ -71,9 +71,11 @@ Esta prévia exige sessão mesmo que a pessoa conheça o link. Valide essa escol
 
 ## 6. Diferenças, restauração e retorno
 
-> Revisão em 2026-12-27T02:18:30Z
+> Revisão em 2026-12-27T02:26:25Z
 
-Prepare `scope.json` com `version` igual a 1, `source` e `target` como organizações distintas, `since` e `until` em UTC, `expectedPosts` para o total ativo na origem e `channels` com `from`, `to`, `oldBrand`, `brand` e `provider`. Confira a identidade do perfil no provedor. Limite cada janela a 31 dias e cada conjunto a 50 mil registros. Os posts são comparados em todo o escopo. A janela se aplica às métricas, aos agregados e aos comentários da origem. Não inclua canais de revisão nem TikTok.
+Prepare `scope.json` com `version` igual a 1, `source` e `target` como organizações distintas, `since` e `until` em UTC, `expectedPosts` para o total ativo na origem e `channels` com `from`, `to`, `oldBrand`, `brand` e `provider`. Confira a identidade do perfil no provedor. O nome da conta sozinho não confirma sua identidade. Limite cada janela a 31 dias e cada conjunto a 50 mil registros. Os posts são comparados em todo o escopo. A janela se aplica às métricas, aos agregados e aos comentários da origem. Não inclua canais de revisão nem TikTok.
+
+Se o identificador do provedor tiver sido transformado, confirme o par usando o registro privado da importação e uma segunda evidência de propriedade. Inclua no canal um objeto `binding` com `source` e `target` aprovados independentemente. Cada valor é o SHA-256 hexadecimal da codificação UTF-8 de `JSON.stringify(['mali-channel-v1', organizationId, profileId, id, providerIdentifier, internalId, createdAt])` na respectiva instalação. Use a data ISO UTC com milissegundos. Não gere uma aprovação automática a partir da semelhança de nomes. Uma mudança de conta, marca ou associação exige nova conferência. Se a identidade não puder ser comprovada, pare a frente afetada.
 
 Use um processo por etapa com o backend compilado e a conexão `DATABASE_URL` injetada em ambiente privado. Na origem use conta de leitura. Nunca monte os dois bancos no mesmo executor.
 
@@ -82,7 +84,7 @@ Use um processo por etapa com o backend compilado e a conexão `DATABASE_URL` in
 3. Compare também presença, tamanho e integridade dos arquivos em armazenamento próprio. A contagem de anexos não comprova o conteúdo. Guarde separadamente os originais ausentes, mudanças históricas de formato e capa, diferenças de papéis, avisos, recibos e auditoria. Este lote não importa chaves, jobs, notificações nem mudanças arbitrárias em conteúdo.
 4. Faça nova captura e novo plano quando houver alterações na origem. Na janela de corte autorizada, assegure que os escritores concorrentes tenham sido coordenados e repita a conferência. Somente com aprovação, use `MALI_TRANSFER_ROLE=target node ops/mali-pilot/transfer.cjs apply DIR FINGERPRINT` com a assinatura exata do plano. A transação serializável insere diferenças compatíveis e pode repor o colaborador ausente em um rascunho de Instagram intacto sem revisão, sem convidar ninguém.
 5. Verifique `index.json` e, quando houver, `missing-media.json`. A gravação dos arquivos é posterior à transação. Em falha de disco, confira primeiro o banco e gere novo plano em diretório novo. Repetir o plano com a mesma origem deve resultar em zero inserções e correções. Confirme que os itens próprios, as pausas e as filas permaneceram intactos.
-6. Compare `node ops/mali-pilot/check-copy.cjs DIR` na base de destino e na restauração isolada do mesmo instante. Valide contagens, assinatura, permissões, relacionamentos e acesso de prova. Verifique também o acervo, os papéis, os cofres e as trilhas. Os totais sozinhos não provam recuperação.
+6. Compare `node ops/mali-pilot/check-copy.cjs DIR` na base de destino e na restauração isolada do mesmo instante. Valide contagens, assinatura, permissões, relacionamentos e acesso de prova. A comparação inclui o conteúdo de publicações, comentários, métricas e agregados. Confira também titulares de concessões dinâmicas, revogações e autorizações sem token. Verifique também o acervo, os papéis, os cofres e as trilhas. Os totais sozinhos não provam recuperação.
 
 ### Ensaios reproduzíveis
 
@@ -95,11 +97,13 @@ MALI_FIXTURE_ONLY=true node ops/mali-pilot/verify-mcp.cjs
 MALI_FIXTURE_ONLY=true node ops/mali-pilot/verify-transition.cjs
 ```
 
+Os testes Python acima cobrem a transformação de rotas e os vínculos. A ponte depende também do código privado da instalação. Em outro ensaio sem rede, confira o hash da cópia revisada, gere a proposta com `prepare_routes.relay`, carregue a cópia como módulo de teste e execute `test_routes.verify_bridge(modulo)`. Confira assinatura, adulteração, conta de destino, duplicação, Stories, reinício e recibos. Não carregue código de terceiros sem revisão nem use a fila real.
+
 Para o ensaio de restauração sintética, defina também `MALI_FIXTURE_RESTORE` com um diretório privado vazio ao executar o último teste. No contêiner PostgreSQL descartável, execute [verify-restore.sh](../../ops/mali-pilot/verify-restore.sh) como usuário sem privilégios, com `MALI_FIXTURE_ONLY=true`, socket local, banco de apoio `postqueen_qa` e usuário `qa`. Informe um nome novo no formato `restore_lote1_test`. O script restaura uma cópia completa de `mali_cutover_test` em um banco novo e compara esquema e dados. Compare também `before.json` com o resultado de `check-copy.cjs` apontado para o banco restaurado. Este script não aceita um backup real.
 
 ## Roteamento gradual e reversão
 
-> Revisão em 2026-12-27T02:18:30Z
+> Revisão em 2026-12-27T02:26:25Z
 
 [prepare_routes.py](../../ops/mali-pilot/prepare_routes.py) só produz propostas. Execute `python3 -B ops/mali-pilot/prepare_routes.py ARQUIVO DIR SHA256 MUDANÇAS` sobre uma cópia privada íntegra da configuração original. Para a ponte, use apenas `relay`. Para o host, combine as opções já aprovadas entre `social`, `shares` e `direct`. Gere cada combinação a partir do mesmo original verificado. Uma divergência de configuração exige nova revisão.
 
