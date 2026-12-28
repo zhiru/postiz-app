@@ -44,7 +44,7 @@ const buildService = (opts: {
   };
   const integrationService = opts.integrationService ?? {
     disconnectChannel: jest.fn().mockResolvedValue(undefined),
-    createOrUpdateIntegration: jest.fn().mockResolvedValue(undefined),
+    saveRefreshedTokens: jest.fn().mockResolvedValue(true),
   };
   const encryption = { decrypt: jest.fn((x: string) => x) };
   // Sem system user token por padrao — preserva o comportamento legado
@@ -79,8 +79,26 @@ describe('RefreshIntegrationService', () => {
         refreshToken: 'nr',
         expiresIn: 100,
       });
-      expect(integrationService.createOrUpdateIntegration).toHaveBeenCalledTimes(
+      expect(integrationService.saveRefreshedTokens).toHaveBeenCalledTimes(
         1
+      );
+      expect(integrationService.disconnectChannel).not.toHaveBeenCalled();
+    });
+
+    it('does not return a new token to a caller whose channel just moved', async () => {
+      const { service, provider, integrationService } = buildService({});
+      const next = {
+        accessToken: 'new',
+        refreshToken: 'new-refresh',
+        expiresIn: 100,
+      };
+      provider.refreshToken.mockResolvedValue(next);
+      integrationService.saveRefreshedTokens.mockResolvedValue(false);
+      expect(await service.refresh(integration)).toBe(false);
+      expect(integrationService.saveRefreshedTokens).toHaveBeenCalledWith(
+        integration,
+        false,
+        next
       );
       expect(integrationService.disconnectChannel).not.toHaveBeenCalled();
     });
@@ -99,7 +117,7 @@ describe('RefreshIntegrationService', () => {
         'Refresh returned no access token'
       );
       expect(
-        integrationService.createOrUpdateIntegration
+        integrationService.saveRefreshedTokens
       ).not.toHaveBeenCalled();
     });
 
@@ -143,7 +161,7 @@ describe('RefreshIntegrationService', () => {
       expect(result).toEqual(healed);
       // Curou: persiste o token novo e NAO desconecta.
       expect(
-        integrationService.createOrUpdateIntegration
+        integrationService.saveRefreshedTokens
       ).toHaveBeenCalledTimes(1);
       expect(integrationService.disconnectChannel).not.toHaveBeenCalled();
       // O heal ja veio do reConnect dentro do MetaSystemUserService; o bloco

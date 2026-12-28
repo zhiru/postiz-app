@@ -58,6 +58,55 @@ describe('PostsService - revisao (aprovar/comentar por perfil)', () => {
     service = buildService(repo);
   });
 
+  it.each([
+    [null, 'org'],
+    [99, 'org'],
+    [100, null],
+    [101, null],
+  ])(
+    'limits legacy previews to posts created after the last transfer (%s)',
+    async (lastTransfer, expected) => {
+      repo.getPreviewScope.mockResolvedValue({
+        organizationId: 'org',
+        createdAt: new Date(100),
+        integration: {
+          transferHistory: lastTransfer
+            ? [{ createdAt: new Date(lastTransfer) }]
+            : [],
+        },
+      });
+      expect(await service.getLegacyPreviewOrganizationId('post')).toBe(
+        expected
+      );
+    }
+  );
+
+  it('retains an explicit unassigned profile at the final comment query', async () => {
+    repo.getPostProfileScope.mockResolvedValue({ id: 'post', profileId: null });
+    await service.getReviewComments('org', 'post', null);
+    expect(repo.getComments).toHaveBeenCalledWith('post', 'org', {
+      profileId: null,
+    });
+  });
+
+  it('restricts the resolution update to the authorized organization and profile', async () => {
+    repo.getCommentById.mockResolvedValue({
+      postId: 'post',
+      post: { organizationId: 'org' },
+    } as any);
+    repo.getPostProfileScope.mockResolvedValue({
+      id: 'post',
+      profileId: 'source',
+    });
+    await service.resolveComment('org', 'comment', true, 'source');
+    expect(repo.setCommentResolved).toHaveBeenCalledWith(
+      'comment',
+      expect.any(Date),
+      'org',
+      'source'
+    );
+  });
+
   describe('createReview', () => {
     it('lanca 404 quando o post nao pertence a org', async () => {
       repo.getPostProfileScope.mockResolvedValue(null as any);
@@ -104,7 +153,8 @@ describe('PostsService - revisao (aprovar/comentar por perfil)', () => {
         'u-1',
         'post-1',
         '',
-        'APPROVAL'
+        'APPROVAL',
+        'prof-dell'
       );
     });
 
@@ -155,7 +205,9 @@ describe('PostsService - revisao (aprovar/comentar por perfil)', () => {
       );
 
       expect(res).toEqual([{ id: 'c-1' }]);
-      expect(repo.getComments).toHaveBeenCalledWith('post-1', 'org-1');
+      expect(repo.getComments).toHaveBeenCalledWith('post-1', 'org-1', {
+        profileId: 'prof-dell',
+      });
     });
   });
 });

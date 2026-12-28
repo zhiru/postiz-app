@@ -92,3 +92,80 @@ describe('integration refresh token preservation', () => {
     });
   });
 });
+
+describe('refresh while transferring a channel', () => {
+  const channel = {
+    id: 'moving',
+    organizationId: 'source',
+    profileId: 'profile',
+    internalId: 'remote',
+    providerIdentifier: 'network',
+    refreshToken: 'stored',
+  } as any;
+  const setup = (organizationId: string) => {
+    const integration = {
+      update: jest.fn().mockResolvedValue({
+        organizationId,
+        rootInternalId: 'root',
+        profileId: 'profile',
+      }),
+      updateMany: jest.fn(),
+    };
+    const tx = { model: { $transaction: (cb: any) => cb({ integration }) } };
+    const repo = new IntegrationRepository(
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      { encrypt: (v: string) => 'cipher:' + v } as any,
+      tx as any
+    );
+    return { repo, integration };
+  };
+
+  it('persists rotated credentials by channel ID and denies the stale caller a usable token', async () => {
+    const { repo, integration } = setup('destination');
+    await expect(
+      repo.saveRefreshedTokens(channel, true, {
+        accessToken: 'access',
+        refreshToken: 'rotated',
+        expiresIn: 100,
+      })
+    ).resolves.toBe(false);
+    const { where, data } = integration.update.mock.calls[0][0];
+    expect(where).toMatchObject({
+      id: 'moving',
+      internalId: 'remote',
+      providerIdentifier: 'network',
+      deletedAt: null,
+      refreshToken: 'stored',
+      OR: [
+        { organizationId: 'source' },
+        { transferHistory: { some: { sourceOrganizationId: 'source' } } },
+      ],
+    });
+    expect(data).toMatchObject({
+      token: 'enc:v1:cipher:access',
+      refreshToken: 'enc:v1:cipher:rotated',
+    });
+    expect(data).not.toHaveProperty('organizationId');
+    expect(integration.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('propagates one-time token refresh only to siblings in the current profile', async () => {
+    const { repo, integration } = setup('source');
+    await expect(
+      repo.saveRefreshedTokens(channel, true, { accessToken: 'next' })
+    ).resolves.toBe(true);
+    expect(integration.updateMany.mock.calls[0][0].where).toMatchObject({
+      organizationId: 'source',
+      profileId: 'profile',
+      rootInternalId: 'root',
+    });
+    expect(integration.update.mock.calls[0][0].data).not.toHaveProperty(
+      'refreshToken'
+    );
+  });
+});

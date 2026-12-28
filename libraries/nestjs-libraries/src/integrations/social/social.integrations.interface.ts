@@ -1,4 +1,23 @@
-import { Integration } from '@prisma/client';
+import { Integration, Post } from '@prisma/client';
+
+// A provider can have durable delivery receipts whose keys include the owner.
+// Resolve them locally inside the transfer transaction, without external I/O.
+export type PostOperationTransfer = {
+  id: string;
+  destinationId: string;
+  isComplete: (result: string) => boolean;
+};
+export type PostOperationTransfers = {
+  prefix: string;
+  forPost: (
+    post: Pick<
+      Post,
+      'id' | 'integrationId' | 'settings' | 'state' | 'releaseId'
+    >,
+    source: Pick<Integration, 'organizationId' | 'profileId'>,
+    target: Pick<Integration, 'organizationId' | 'profileId'>
+  ) => PostOperationTransfer[] | null;
+};
 
 export class CommentAutomationDeliveryError extends Error {
   constructor(public readonly outcome: 'rejected' | 'unknown') {
@@ -241,6 +260,9 @@ export interface SocialProvider
   extends IAuthenticator,
     ISocialMediaIntegration {
   identifier: string;
+  postOperationTransfers?: PostOperationTransfers;
+  // Only providers whose account identity includes the local profile need this.
+  getTransferInternalId?(accessToken: string, targetProfileId: string): string;
   checkRemoteDeletion?(
     accountId: string,
     accessToken: string,

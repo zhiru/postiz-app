@@ -3,6 +3,7 @@ import { internalFetch } from '@gitroom/helpers/utils/internal.fetch';
 import { sanitizePostContent } from '@gitroom/helpers/utils/sanitize.post.content';
 export const dynamic = 'force-dynamic';
 import { Metadata } from 'next';
+import { cookies } from 'next/headers';
 import { isGeneralServerSide } from '@gitroom/helpers/utils/is.general.server.side';
 import SafeImage from '@gitroom/react/helpers/safe.image';
 import { PlatformIcon } from '@gitroom/frontend/components/ui/platform.icon.component';
@@ -42,13 +43,26 @@ export default async function Auth(props: {
 
   const { id } = params;
 
-  const post = await (await internalFetch(`/public/posts/${id}`)).json();
   const token = searchParams?.token;
+  const postId = encodeURIComponent(id);
+  const query = token ? `?token=${encodeURIComponent(token)}` : '';
+  let post = await (
+    await internalFetch(`/public/posts/${postId}${query}`)
+  ).json();
+  // Transferred posts have no public ID-only URL. The calendar can still
+  // request a profile-scoped preview, never as a fallback for a review link.
+  const privatePreview =
+    !post.length && searchParams?.private === 'true' && !token;
+  if (privatePreview) {
+    const showprofile = (await cookies()).get('showprofile')?.value;
+    const response = await internalFetch(`/posts/${postId}/preview`, {
+      headers: showprofile ? { showprofile } : {},
+    });
+    post = response.ok ? await response.json() : [];
+  }
   const reviewInfo = token
     ? await (
-        await internalFetch(
-          `/public/posts/${id}/review?token=${encodeURIComponent(token)}`
-        )
+        await internalFetch(`/public/posts/${postId}/review${query}`)
       ).json()
     : { valid: false };
   const t = await getT();
@@ -62,6 +76,7 @@ export default async function Auth(props: {
   return (
     <PreviewCommentsProvider
       previewId={id}
+      privatePreview={privatePreview}
       postIds={post.map((p: any) => p.id)}
       organizationId={post[0].organizationId}
     >
@@ -84,7 +99,7 @@ export default async function Auth(props: {
                 <RenderPreviewDateClient date={post[0].publishDate} />
               </span>
             </div>
-            {!!searchParams?.share && (
+            {!!searchParams?.share && !privatePreview && (
               <>
                 <div className="w-[1px] h-[20px] bg-blockSeparator" />
                 <CopyClient />

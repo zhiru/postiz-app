@@ -1,7 +1,9 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { createHash } from 'crypto';
+import type { PostOperationTransfers } from './social/social.integrations.interface';
 import { PostsRepository } from '../database/prisma/posts/posts.repository';
 import {
+  NEURALTALK_OPERATION_PREFIX,
   NeuralTalkDeliveryError,
   NeuralTalkDeliveryStore,
 } from './social/neuraltalk.provider';
@@ -16,7 +18,7 @@ export class NeuralTalkDeliveryService implements NeuralTalkDeliveryStore {
     target: string;
   }) {
     return (
-      'neuraltalk:' +
+      NEURALTALK_OPERATION_PREFIX +
       createHash('sha256')
         .update(
           JSON.stringify([
@@ -31,6 +33,79 @@ export class NeuralTalkDeliveryService implements NeuralTalkDeliveryStore {
     );
   }
 
+  private targets(settings: string | null, strict = false) {
+    let saved: unknown;
+    try {
+      saved = JSON.parse(settings || '{}')?.targets;
+    } catch {
+      return null;
+    }
+    if (saved === undefined) return [];
+    if (!Array.isArray(saved)) return null;
+    const targets = [
+      ...new Set(
+        saved.filter(
+          (target): target is string =>
+            typeof target === 'string' &&
+            /^(contact|group):[1-9]\d*$/.test(target)
+        )
+      ),
+    ].slice(0, 50);
+    return strict && targets.length !== saved.length ? null : targets;
+  }
+
+  private deliveryStatus(
+    raw: string | null | undefined,
+    state: string,
+    publishedIds: Set<string>
+  ) {
+    let result;
+    try {
+      result = JSON.parse(raw || 'null');
+    } catch {
+      return 'unknown' as const;
+    }
+    if (result?.rejected === true) return 'rejected' as const;
+    const receipt = result?.receipt;
+    // A reservation or an accepted message alone does not prove delivery.
+    if (
+      typeof receipt?.conversationId !== 'string' ||
+      typeof receipt?.messageId !== 'string' ||
+      !/^[1-9]\d*$/.test(receipt.conversationId) ||
+      !/^[1-9]\d*$/.test(receipt.messageId)
+    )
+      return 'unknown' as const;
+    return state === 'PUBLISHED' && publishedIds.has(receipt.messageId)
+      ? ('confirmed' as const)
+      : ('accepted' as const);
+  }
+
+  postOperationTransfers: PostOperationTransfers['forPost'] = (
+    post,
+    source,
+    destination
+  ) => {
+    const targets = this.targets(post.settings, true);
+    if (!targets) return null;
+    const publishedIds = new Set((post.releaseId || '').split(','));
+    const isComplete = (result: string) => {
+      const status = this.deliveryStatus(result, post.state, publishedIds);
+      return status === 'confirmed' || status === 'rejected';
+    };
+    return targets.map((target) => {
+      const context = {
+        integrationId: post.integrationId,
+        postId: post.id,
+        target,
+      };
+      return {
+        id: this.operationId({ ...source, ...context }),
+        destinationId: this.operationId({ ...destination, ...context }),
+        isComplete,
+      };
+    });
+  };
+
   async preview(
     organizationId: string,
     profileId: string | undefined,
@@ -43,24 +118,7 @@ export class NeuralTalkDeliveryService implements NeuralTalkDeliveryStore {
     );
     if (!post || post.integration.providerIdentifier !== 'neuraltalk')
       throw new NotFoundException('Post not found');
-    let settings: unknown;
-    try {
-      settings = JSON.parse(post.settings || '{}');
-    } catch {
-      settings = null;
-    }
-    const savedTargets = (settings as { targets?: unknown } | null)?.targets;
-    const targets = Array.isArray(savedTargets)
-      ? [
-          ...new Set(
-            savedTargets.filter(
-              (target): target is string =>
-                typeof target === 'string' &&
-                /^(contact|group):[1-9]\d*$/.test(target)
-            )
-          ),
-        ].slice(0, 50)
-      : [];
+    const targets = this.targets(post.settings) ?? [];
     const ids = targets.map((target) =>
       this.operationId({
         ...post,
@@ -85,30 +143,13 @@ export class NeuralTalkDeliveryService implements NeuralTalkDeliveryStore {
       recipients: targets.map((target, index) => {
         if (!receipts.has(ids[index]))
           return { target, status: 'configured' as const };
-        let result;
-        try {
-          result = JSON.parse(receipts.get(ids[index]) || 'null');
-        } catch {
-          result = null;
-        }
-        if (result?.rejected === true)
-          return { target, status: 'rejected' as const };
-        const receipt = result?.receipt;
-        // A reservation or an accepted message alone does not prove delivery.
-        if (
-          typeof receipt?.conversationId !== 'string' ||
-          typeof receipt?.messageId !== 'string' ||
-          !/^[1-9]\d*$/.test(receipt.conversationId) ||
-          !/^[1-9]\d*$/.test(receipt.messageId)
-        ) {
-          return { target, status: 'unknown' as const };
-        }
         return {
           target,
-          status:
-            post.state === 'PUBLISHED' && publishedIds.has(receipt.messageId)
-              ? ('confirmed' as const)
-              : ('accepted' as const),
+          status: this.deliveryStatus(
+            receipts.get(ids[index]),
+            post.state,
+            publishedIds
+          ),
         };
       }),
     };
@@ -130,7 +171,12 @@ export class NeuralTalkDeliveryService implements NeuralTalkDeliveryStore {
       id,
       context.organizationId,
       context.profileId ?? undefined,
-      context.payloadHash
+      context.payloadHash,
+      {
+        id: context.postId,
+        profileId: context.profileId ?? null,
+        integrationId: context.integrationId,
+      }
     );
     if (reservation.requestHash !== context.payloadHash)
       throw new NeuralTalkDeliveryError('unknown');

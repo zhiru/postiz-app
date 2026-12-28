@@ -1,60 +1,76 @@
-import { Injectable } from '@nestjs/common';
-import { PrismaRepository } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
-import { CommentKind } from '@prisma/client';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  PrismaRepository,
+  PrismaTransaction,
+} from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
+import { CommentKind, Prisma } from '@prisma/client';
 
 @Injectable()
 export class ReviewLinksRepository {
   constructor(
     private _reviewLink: PrismaRepository<'reviewLink'>,
-    private _comments: PrismaRepository<'comments'>,
-    private _post: PrismaRepository<'post'>
+    private _transaction: PrismaTransaction
   ) {}
 
-  async assertPostOwnedByOrg(postId: string, orgId: string) {
-    return this._post.model.post.findFirst({
-      where: {
-        id: postId,
-        organizationId: orgId,
-        deletedAt: null,
-      },
-      select: { id: true, organizationId: true },
-    });
+  // A transfer revokes the source links and moves the comments in its own
+  // serializable transaction. Read the owner inside each write as well.
+  private async write<T>(action: (tx: Prisma.TransactionClient) => Promise<T>) {
+    try {
+      return await this._transaction.model.$transaction(action, {
+        isolationLevel: 'Serializable',
+      });
+    } catch (error) {
+      if ((error as { code?: string }).code === 'P2034')
+        throw new ConflictException('Review changed. Reload the post.');
+      throw error;
+    }
   }
 
   async createReviewLink(params: {
     postId: string;
     organizationId: string;
+    profileId?: string;
     createdById: string;
     tokenHash: string;
     expiresAt: Date | null;
     allowComment: boolean;
     allowApprove: boolean;
   }) {
-    return this._reviewLink.model.reviewLink.create({
-      data: {
-        postId: params.postId,
-        organizationId: params.organizationId,
-        createdById: params.createdById,
-        tokenHash: params.tokenHash,
-        expiresAt: params.expiresAt,
-        allowComment: params.allowComment,
-        allowApprove: params.allowApprove,
-      },
-      select: {
-        id: true,
-        allowComment: true,
-        allowApprove: true,
-        expiresAt: true,
-        createdAt: true,
-      },
+    const { profileId, ...data } = params;
+    return this.write(async (tx) => {
+      const post = await tx.post.findFirst({
+        where: {
+          id: data.postId,
+          organizationId: data.organizationId,
+          profileId,
+          deletedAt: null,
+        },
+        select: { id: true },
+      });
+      if (!post) throw new NotFoundException('Post not found');
+      return tx.reviewLink.create({
+        data,
+        select: {
+          id: true,
+          allowComment: true,
+          allowApprove: true,
+          expiresAt: true,
+          createdAt: true,
+        },
+      });
     });
   }
 
-  async listForPost(postId: string, orgId: string) {
+  async listForPost(postId: string, orgId: string, profileId?: string) {
     return this._reviewLink.model.reviewLink.findMany({
       where: {
         postId,
         organizationId: orgId,
+        post: { organizationId: orgId, profileId, deletedAt: null },
       },
       orderBy: { createdAt: 'desc' },
       select: {
@@ -84,11 +100,18 @@ export class ReviewLinksRepository {
     });
   }
 
-  async revoke(linkId: string, orgId: string) {
+  async revoke(
+    linkId: string,
+    orgId: string,
+    postId: string,
+    profileId?: string
+  ) {
     return this._reviewLink.model.reviewLink.updateMany({
       where: {
         id: linkId,
+        postId,
         organizationId: orgId,
+        post: { organizationId: orgId, profileId, deletedAt: null },
         revokedAt: null,
       },
       data: { revokedAt: new Date() },
@@ -97,7 +120,7 @@ export class ReviewLinksRepository {
 
   async findActiveByHashAndPost(tokenHash: string, postId: string) {
     const now = new Date();
-    return this._reviewLink.model.reviewLink.findFirst({
+    const record = await this._reviewLink.model.reviewLink.findFirst({
       where: {
         tokenHash,
         postId,
@@ -108,12 +131,16 @@ export class ReviewLinksRepository {
       select: {
         id: true,
         postId: true,
+        post: { select: { organizationId: true } },
         organizationId: true,
         allowComment: true,
         allowApprove: true,
         expiresAt: true,
       },
     });
+    if (!record) return null;
+    const { post, ...link } = record;
+    return post.organizationId === link.organizationId ? link : null;
   }
 
   async touchLastUsed(linkId: string) {
@@ -135,23 +162,27 @@ export class ReviewLinksRepository {
     guestUserAgent: string | null;
     kind: CommentKind;
   }) {
-    return this._comments.model.comments.create({
-      data: {
-        organizationId: params.organizationId,
-        postId: params.postId,
-        reviewLinkId: params.reviewLinkId,
-        content: params.content,
-        guestName: params.guestName,
-        guestEmail: params.guestEmail,
-        guestIp: params.guestIp,
-        guestUserAgent: params.guestUserAgent,
-        kind: params.kind,
-      },
-      select: {
-        id: true,
-        kind: true,
-        createdAt: true,
-      },
+    return this.write(async (tx) => {
+      const now = new Date();
+      const link = await tx.reviewLink.findFirst({
+        where: {
+          id: params.reviewLinkId,
+          postId: params.postId,
+          organizationId: params.organizationId,
+          post: { organizationId: params.organizationId, deletedAt: null },
+          revokedAt: null,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+          ...(params.kind === CommentKind.COMMENT
+            ? { allowComment: true }
+            : { allowApprove: true }),
+        },
+        select: { id: true },
+      });
+      if (!link) throw new NotFoundException();
+      return tx.comments.create({
+        data: params,
+        select: { id: true, kind: true, createdAt: true },
+      });
     });
   }
 }

@@ -494,6 +494,16 @@ export class PostsService {
     });
   }
 
+  // A previous owner knows the post ID. Only posts created after the last
+  // organization transfer can still use the legacy ID-only share URL.
+  async getLegacyPreviewOrganizationId(id: string) {
+    const post = await this._postRepository.getPreviewScope(id);
+    if (!post) return null;
+    const lastMove = post.integration.transferHistory[0];
+    if (lastMove && post.createdAt <= lastMove.createdAt) return null;
+    return post.organizationId;
+  }
+
   async getPostsRecursively(
     id: string,
     includeIntegration = false,
@@ -1145,7 +1155,8 @@ export class PostsService {
       receiptId,
       org,
       post.profileId || undefined,
-      post.releaseId
+      post.releaseId,
+      { id: post.id, profileId: post.profileId, updatedAt: post.updatedAt }
     );
     if (!receipt.claimed)
       return receipt.result
@@ -2036,7 +2047,8 @@ export class PostsService {
       `queue:${id}`,
       org,
       profile,
-      owner
+      owner,
+      { id, profileId: post.profileId, updatedAt: post.updatedAt }
     );
     if (!lock.claimed)
       throw new HttpException(
@@ -2472,10 +2484,20 @@ export class PostsService {
     return date.clone().add(num, 'minutes').format('YYYY-MM-DDTHH:mm:00');
   }
 
-  async getComments(previewId: string) {
-    const posts = await this.getPostsRecursively(previewId, false);
+  async getComments(
+    previewId: string,
+    organizationId: string,
+    profileId?: string | null
+  ) {
+    const posts = await this.getPostsRecursively(
+      previewId,
+      false,
+      organizationId
+    );
     const comments = await this._postRepository.getCommentsForPosts(
-      posts.map((p) => p.id)
+      posts.map((p) => p.id),
+      organizationId,
+      profileId
     );
 
     return comments.map((comment) => ({
@@ -2505,7 +2527,7 @@ export class PostsService {
     orgId?: string,
     profileId?: string
   ) {
-    const posts = await this.getPostsRecursively(previewId, false);
+    const posts = await this.getPostsRecursively(previewId, false, orgId);
     if (
       !posts.length ||
       (orgId &&
@@ -2579,7 +2601,8 @@ export class PostsService {
         anchorStart: hasStart ? body.anchorStart : undefined,
         anchorEnd: hasStart ? body.anchorEnd : undefined,
         anchorQuote: hasStart ? body.anchorQuote : undefined,
-      }
+      },
+      profileId ?? post.profileId
     );
   }
 
@@ -2627,7 +2650,9 @@ export class PostsService {
 
     return this._postRepository.setCommentResolved(
       commentId,
-      resolved ? new Date() : null
+      resolved ? new Date() : null,
+      orgId,
+      profileId
     );
   }
 
@@ -2688,7 +2713,9 @@ export class PostsService {
     requireProfileId?: string | null
   ) {
     await this.assertPostReviewAccess(orgId, postId, requireProfileId);
-    return this._postRepository.getComments(postId, orgId);
+    return this._postRepository.getComments(postId, orgId, {
+      profileId: requireProfileId,
+    });
   }
 
   private async assertPostReviewAccess(
@@ -2724,7 +2751,8 @@ export class PostsService {
       userId,
       postId,
       params.content ?? '',
-      params.kind
+      params.kind,
+      params.requireProfileId
     );
   }
 
@@ -2736,8 +2764,8 @@ export class PostsService {
   ) {
     return this._postRepository.createComment(orgId, userId, postId, comment);
   }
-  getGuestComments(postId: string) {
-    return this._postRepository.getComments(postId);
+  getGuestComments(postId: string, orgId: string) {
+    return this._postRepository.getComments(postId, orgId, { guest: true });
   }
   getPostProfileScope(orgId: string, postId: string) {
     return this._postRepository.getPostProfileScope(orgId, postId);

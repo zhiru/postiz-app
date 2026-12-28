@@ -1917,6 +1917,33 @@ export const CalendarItem: FC<{
       );
     }
   };
+  const copyPostLink = async () => {
+    const id = encodeURIComponent(post.id);
+    try {
+      // A transferred post can still be previewed by its team, but its
+      // old public ID-only link no longer works for external reviewers.
+      const response = await fetchRemote(`/public/posts/${id}`);
+      if (!response.ok) throw new Error();
+      const preview = await response.json();
+      if (!Array.isArray(preview)) throw new Error();
+      if (preview.length) {
+        return copyText(`${window.location.origin}/p/${id}`);
+      }
+      toastRemote.show(
+        t(
+          'post_action_review_only',
+          'Sharing this post requires a client review link.'
+        ),
+        'warning'
+      );
+      if (canWrite) openReviewLinks();
+    } catch {
+      toastRemote.show(
+        t('post_action_copy_failed', 'Could not copy. Try again.'),
+        'warning'
+      );
+    }
+  };
   const [actionPosition, setActionPosition] = useState<{
     x: number;
     y: number;
@@ -2056,9 +2083,7 @@ export const CalendarItem: FC<{
         type="button"
         role={includePreview ? 'menuitem' : undefined}
         className="p-2 text-start hover:bg-newColColor"
-        onClick={() =>
-          copyText(`${window.location.origin}/p/${encodeURIComponent(post.id)}`)
-        }
+        onClick={copyPostLink}
       >
         {t('post_action_copy_link', 'Copy post link')}
       </button>

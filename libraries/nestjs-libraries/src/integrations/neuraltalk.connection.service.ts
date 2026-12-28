@@ -5,9 +5,9 @@ import {
   BadRequestException,
   NotFoundException,
 } from '@nestjs/common';
-import { createHash } from 'crypto';
 import {
   NeuralTalkProvider,
+  neuralTalkInternalId,
   NeuralTalkDeliveryError,
   NeuralTalkCredentials,
 } from './social/neuraltalk.provider';
@@ -70,8 +70,10 @@ export class NeuralTalkConnectionService {
           'Choose only one NeuralTalk connection source.'
         );
       if (body.savedIntegrationId) {
-        const channel = await this.integrations.getIntegrationById(
+        const channel = await this.integrations.getReusableConnection(
           org,
+          profile,
+          'neuraltalk',
           body.savedIntegrationId
         );
         if (
@@ -120,7 +122,7 @@ export class NeuralTalkConnectionService {
     const profile = await this.profile(org, profileId);
     const [saved, channels] = await Promise.all([
       this.credentials.getRaw(org, 'neuraltalk', profile),
-      this.integrations.getIntegrationsList(org, profile),
+      this.integrations.getReusableConnections(org, profile, 'neuraltalk'),
     ]);
     const configured = Boolean(saved?.baseUrl && saved.apiToken);
     return {
@@ -196,18 +198,12 @@ export class NeuralTalkConnectionService {
         })
       )
     );
-    const internalId =
-      'neuraltalk_' +
-      createHash('sha256')
-        .update(
-          JSON.stringify([
-            profile,
-            new URL(auth.baseUrl).origin,
-            verified.account.id,
-            verified.inbox.id,
-          ])
-        )
-        .digest('hex');
+    const internalId = neuralTalkInternalId(
+      profile,
+      auth.baseUrl,
+      verified.account.id,
+      verified.inbox.id
+    );
     // Always encrypt messaging keys, including installations still migrating legacy OAuth tokens.
     const token = encryptIntegrationToken(
       this.encryption,
