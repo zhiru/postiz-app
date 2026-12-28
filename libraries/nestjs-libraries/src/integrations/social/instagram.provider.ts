@@ -724,7 +724,7 @@ export class InstagramProvider
     const allFacebookPages: any[] = [];
     // Request account metadata with its Page instead of one extra read per Instagram.
     const fields =
-      'id,instagram_business_account{id,name,username,profile_picture_url}';
+      'id,name,picture{url},instagram_business_account{id,name,username,profile_picture_url}';
     const overallDeadline = Date.now() + 90000;
     const budgetExceeded = () => Date.now() >= overallDeadline;
     const hasRequiredAccount = () =>
@@ -882,7 +882,22 @@ export class InstagramProvider
       );
       accounts.push(...batch.filter((account) => account !== null));
     }
-    return accounts;
+    if (requiredId) return accounts;
+    // Pages Meta returned without a linked Instagram account can't be
+    // connected, they are listed so the person knows why the account is missing
+    return [
+      ...accounts,
+      ...allFacebookPages
+        .filter((page) => !page.instagram_business_account)
+        .map((page) => ({
+          pageId: page.id,
+          id: `page-${page.id}`,
+          name: page.name || '',
+          username: '',
+          picture: { data: { url: page.picture?.data?.url || '' } },
+          disabledReason: 'no_instagram_linked',
+        })),
+    ];
   }
 
   async fetchPageInformation(
