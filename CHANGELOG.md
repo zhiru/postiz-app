@@ -7,7 +7,7 @@ Fork do [Postiz](https://github.com/gitroomhq/postiz-app) (AGPL-3.0).
 
 ## [Unreleased]
 
-- A seleção de contas do Instagram (Facebook Business) lista também as Páginas que a Meta devolve sem Instagram profissional vinculado, como não selecionáveis e com a orientação de como vincular. O motivo de item não selecionável voltou a aparecer na lista com busca, inclusive para Páginas do Facebook sem permissão concedida.
+- A seleção de contas do Instagram pelo Facebook Business mostra as Páginas para as quais a Meta não retornou uma conta profissional e orienta como conferir as permissões e o vínculo. A lista com busca voltou a explicar por que uma Página está indisponível. A listagem e o salvamento no painel respeitam o perfil ativo.
 - Navegação do Mali Posts com ícones e rótulos lado a lado, cabeçalho compacto e menu móvel acessível. O calendário ganhou um tour opcional com dados fictícios. A prévia usa um avatar padrão quando a imagem do canal está ausente ou indisponível.
 - Super administradores podem convidar outro super administrador em Configurações > Equipe. A opção só aparece para quem já é super administrador e o servidor recusa o convite vindo de administrador ou usuário.
 - Corrigida a seleção do Instagram quando a mesma pessoa autoriza o Facebook Business em mais de um perfil da organização.

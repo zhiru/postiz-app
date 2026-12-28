@@ -215,8 +215,8 @@ export class IntegrationService {
     return this._integrationRepository.updateNameAndUrl(id, name, url);
   }
 
-  getIntegrationById(org: string, id: string) {
-    return this._integrationRepository.getIntegrationById(org, id);
+  getIntegrationById(org: string, id: string, profileId?: string) {
+    return this._integrationRepository.getIntegrationById(org, id, profileId);
   }
 
   getIntegrationsByInternalId(internalId: string) {
@@ -831,20 +831,23 @@ export class IntegrationService {
     return { results };
   }
 
-  async saveProviderPage(org: string, id: string, data: any) {
-    const getIntegration = await this._integrationRepository.getIntegrationById(
+  async saveProviderPage(
+    org: string,
+    id: string,
+    data: any,
+    profileId?: string | null
+  ) {
+    const channel = await this._integrationRepository.getIntegrationById(
       org,
-      id
+      id,
+      profileId ?? undefined
     );
-    if (!getIntegration) {
+    if (!channel) {
       throw new HttpException('Integration not found', HttpStatus.NOT_FOUND);
-    }
-    if (!getIntegration.inBetweenSteps) {
-      throw new HttpException('Invalid request', HttpStatus.BAD_REQUEST);
     }
 
     const provider = this._integrationManager.getSocialIntegration(
-      getIntegration.providerIdentifier
+      channel.providerIdentifier
     );
 
     if (!provider.fetchPageInformation) {
@@ -854,12 +857,24 @@ export class IntegrationService {
       );
     }
 
-    getIntegration.token = decryptIntegrationToken(
-      this._encryption,
-      getIntegration.token
-    );
+    // Dashboard selections use the same grant as the picker. Only public
+    // connections validated by their OAuth state omit the profile argument.
+    const getIntegration =
+      profileId !== undefined && provider.reusableAccountAuthorization
+        ? await this._integrationRepository.getAccountAuthorization(
+            org,
+            id,
+            profileId
+          )
+        : channel;
+    if (!getIntegration) {
+      throw new HttpException('Authorization not found', HttpStatus.NOT_FOUND);
+    }
+    if (!getIntegration.inBetweenSteps) {
+      throw new HttpException('Invalid request', HttpStatus.BAD_REQUEST);
+    }
     const getIntegrationInformation = await provider.fetchPageInformation(
-      getIntegration.token,
+      decryptIntegrationToken(this._encryption, getIntegration.token),
       data
     );
 

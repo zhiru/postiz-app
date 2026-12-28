@@ -5,7 +5,9 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
+  NotFoundException,
   Param,
   Post,
   Put,
@@ -94,7 +96,7 @@ export class IntegrationsController {
     return this._integrationService.accountAuthorizations(
       org.id,
       provider,
-      profile?.id ?? null
+      this.providerProfileId(org, profile) ?? null
     );
   }
 
@@ -108,7 +110,7 @@ export class IntegrationsController {
     return this._integrationService.providerAccounts(
       org.id,
       id,
-      profile?.id ?? null
+      this.providerProfileId(org, profile) ?? null
     );
   }
 
@@ -120,6 +122,7 @@ export class IntegrationsController {
     @Param('id') id: string,
     @Body() body: ConnectAccountsDto
   ) {
+    const profileId = this.providerProfileId(org, profile);
     const plan = process.env.STRIPE_PUBLISHABLE_KEY
       ? await this._permissionsService.getPackageOptions(org.id)
       : null;
@@ -132,7 +135,7 @@ export class IntegrationsController {
     return this._integrationService.connectProviderAccounts(
       org.id,
       id,
-      profile?.id ?? null,
+      profileId ?? null,
       body.accounts,
       channelLimit
     );
@@ -142,10 +145,23 @@ export class IntegrationsController {
   @CheckPolicies([AuthorizationActions.Create, Sections.CHANNEL])
   async saveProviderPage(
     @GetOrgFromRequest() org: Organization,
+    @GetProfileFromRequest() profile: Profile | null,
     @Param('id') id: string,
     @Body() body: any
   ) {
-    return this._integrationService.saveProviderPage(org.id, id, body);
+    return this._integrationService.saveProviderPage(
+      org.id,
+      id,
+      body,
+      this.providerProfileId(org, profile) ?? null
+    );
+  }
+
+  private providerProfileId(org: Organization, profile: Profile | null) {
+    if (!profile?.id && getOrgRole(org) === 'USER') {
+      throw new ForbiddenException('Profile context required');
+    }
+    return profile?.id;
   }
 
   @Get('/:identifier/internal-plugs')
@@ -562,21 +578,25 @@ export class IntegrationsController {
   @Post('/mentions')
   async mentions(
     @GetOrgFromRequest() org: Organization,
+    @GetProfileFromRequest() profile: Profile | null,
     @Body() body: IntegrationFunctionDto
   ) {
     const getIntegration = await this._integrationService.getIntegrationById(
       org.id,
-      body.id
+      body.id,
+      this.providerProfileId(org, profile)
     );
     if (!getIntegration) {
-      throw new Error('Invalid integration');
+      throw new NotFoundException('Integration not found');
     }
 
     let newList: any[] | { none: true } = [];
     try {
       newList =
-        (await this.functionIntegration(org, { ...body, name: 'mention' })) ||
-        [];
+        (await this.functionIntegration(org, profile, {
+          ...body,
+          name: 'mention',
+        })) || [];
     } catch (err) {
       console.log(err);
     }
@@ -620,19 +640,18 @@ export class IntegrationsController {
   @Post('/function')
   async functionIntegration(
     @GetOrgFromRequest() org: Organization,
+    @GetProfileFromRequest() profile: Profile | null,
     @Body() body: IntegrationFunctionDto
   ): Promise<any> {
+    const profileId = this.providerProfileId(org, profile);
     const getIntegration = await this._integrationService.getIntegrationById(
       org.id,
-      body.id
+      body.id,
+      profileId
     );
     if (!getIntegration) {
-      throw new Error('Invalid integration');
+      throw new NotFoundException('Integration not found');
     }
-    getIntegration.token = decryptIntegrationToken(
-      this._encryption,
-      getIntegration.token
-    );
 
     const integrationProvider = this._integrationManager.getSocialIntegration(
       getIntegration.providerIdentifier
@@ -640,6 +659,29 @@ export class IntegrationsController {
     if (!integrationProvider) {
       throw new Error('Invalid provider');
     }
+    if (
+      !this._integrationManager.isDashboardCallable(
+        integrationProvider,
+        body.name
+      )
+    ) {
+      throw new NotFoundException('Function not found');
+    }
+    // Apply the same profile and transfer restrictions as the account picker.
+    if (
+      body.name === 'pages' &&
+      integrationProvider.reusableAccountAuthorization
+    ) {
+      return this._integrationService.providerAccounts(
+        org.id,
+        body.id,
+        profileId ?? null
+      );
+    }
+    getIntegration.token = decryptIntegrationToken(
+      this._encryption,
+      getIntegration.token
+    );
 
     // Only for a channel that still has to select its page: other channels
     // post fine past the stored expiration, a failed refresh would flag them.
@@ -666,58 +708,50 @@ export class IntegrationsController {
       }
     }
 
-    if (
-      this._integrationManager.isDashboardCallable(
-        integrationProvider,
-        body.name
-      )
-    ) {
-      try {
-        // @ts-ignore
-        const load = await integrationProvider[body.name](
-          getIntegration.token,
-          body.data,
-          getIntegration.internalId,
+    try {
+      // @ts-ignore
+      const load = await integrationProvider[body.name](
+        getIntegration.token,
+        body.data,
+        getIntegration.internalId,
+        getIntegration
+      );
+
+      return load;
+    } catch (err) {
+      // The platform will keep rejecting this channel until the user
+      // re-connects it: mark it as needing a refresh instead of retrying.
+      if (err instanceof Disconnect) {
+        await this._integrationService.disconnectChannel(
+          org.id,
+          getIntegration
+        );
+        return false;
+      }
+
+      if (err instanceof RefreshToken) {
+        const data = await this._refreshIntegrationService.refresh(
           getIntegration
         );
 
-        return load;
-      } catch (err) {
-        // The platform will keep rejecting this channel until the user
-        // re-connects it: mark it as needing a refresh instead of retrying.
-        if (err instanceof Disconnect) {
-          await this._integrationService.disconnectChannel(
-            org.id,
-            getIntegration
-          );
-          return false;
+        if (!data) {
+          return;
         }
 
-        if (err instanceof RefreshToken) {
-          const data = await this._refreshIntegrationService.refresh(
-            getIntegration
-          );
+        const { accessToken } = data;
 
-          if (!data) {
-            return;
+        if (accessToken) {
+          if (integrationProvider.refreshWait) {
+            await timer(10000);
           }
-
-          const { accessToken } = data;
-
-          if (accessToken) {
-            if (integrationProvider.refreshWait) {
-              await timer(10000);
-            }
-            return this.functionIntegration(org, body);
-          }
-
-          return false;
+          return this.functionIntegration(org, profile, body);
         }
 
         return false;
       }
+
+      return false;
     }
-    throw new Error('Function not found');
   }
 
   @Post('/disable')

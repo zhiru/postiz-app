@@ -32,6 +32,19 @@ const makeService = (repo: any) =>
   );
 
 describe('IntegrationService', () => {
+  it('uses the dashboard profile when loading and saving a page selection', async () => {
+    const repo = { getIntegrationById: jest.fn().mockResolvedValue(null) };
+    const service = makeService(repo);
+    await service.getIntegrationById('org', 'authorization', 'active');
+    await expect(
+      service.saveProviderPage('org', 'authorization', { page: '123' }, 'active')
+    ).rejects.toMatchObject({ status: 404 });
+    expect(repo.getIntegrationById.mock.calls).toEqual([
+      ['org', 'authorization', 'active'],
+      ['org', 'authorization', 'active'],
+    ]);
+  });
+
   describe('validateIntegrationProfile', () => {
     it('retorna sem validar quando profileId ausente e perfil nao obrigatorio', async () => {
       const repo = { getIntegrationById: jest.fn() };
@@ -457,6 +470,10 @@ describe('IntegrationService reusable account authorization', () => {
   const account = { id: '123', pageId: '456' };
   const setup = () => {
     const repo = {
+      getIntegrationById: jest.fn().mockResolvedValue({
+        ...source,
+        inBetweenSteps: true,
+      }),
       getAccountAuthorization: jest.fn().mockResolvedValue(source),
       connectAuthorizedAccount: jest
         .fn()
@@ -492,6 +509,53 @@ describe('IntegrationService reusable account authorization', () => {
     );
     return { repo, provider, refresh, service };
   };
+
+  it('requires the same authorization for a dashboard single-page save as for listing', async () => {
+    const { repo, provider, service } = setup();
+    repo.getAccountAuthorization.mockResolvedValue(null);
+    await expect(
+      service.saveProviderPage('org', 'source', account, 'profile')
+    ).rejects.toMatchObject({ status: 404 });
+    expect(repo.getAccountAuthorization).toHaveBeenCalledWith(
+      'org',
+      'source',
+      'profile'
+    );
+    expect(provider.fetchPageInformation).not.toHaveBeenCalled();
+  });
+
+  it('keeps the public selection scoped by the previously validated OAuth state', async () => {
+    const { repo, provider, service } = setup();
+    provider.fetchPageInformation.mockRejectedValue(new Error('selection'));
+    await expect(
+      service.saveProviderPage('org', 'source', account)
+    ).rejects.toThrow('selection');
+    expect(repo.getAccountAuthorization).not.toHaveBeenCalled();
+    expect(provider.fetchPageInformation).toHaveBeenCalledWith(
+      'page-token',
+      account
+    );
+  });
+
+  it('keeps the disabled reason but excludes provider secrets from page results', async () => {
+    const { repo, provider, service } = setup();
+    const item = {
+      id: 'page-456',
+      pageId: '456',
+      name: 'Example',
+      disabledReason: 'no_instagram_linked',
+    };
+    provider.pages.mockResolvedValue([{ ...item, access_token: 'private' }]);
+    const result = await service.providerAccounts('org', 'source', 'profile');
+    expect(repo.getAccountAuthorization).toHaveBeenCalledWith(
+      'org',
+      'source',
+      'profile'
+    );
+    expect(result).toEqual([item]);
+    expect(JSON.stringify(result)).not.toContain('private');
+  });
+
   it('scopes the source to organization and profile, reuses the user token, and creates once per account', async () => {
     const { repo, provider, service, refresh } = setup();
     const result = await service.connectProviderAccounts(

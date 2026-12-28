@@ -60,11 +60,11 @@ export const InstagramContinue = withContinueProvider<
       ? {
           caption: {
             key: 'not_selectable_page_without_instagram',
-            text: 'Not selectable: no Instagram account linked to this Facebook Page',
+            text: 'Not selectable. Meta did not return a professional Instagram account for this Page.',
           },
           tooltip: {
             key: 'link_instagram_to_this_page',
-            text: 'Meta returned this Page without a professional Instagram account.\nSwitch the Instagram account to Business or Creator, link it to this Page in the Page settings (Linked accounts > Instagram) and open this list again. A new link can take up to 10 minutes to appear.',
+            text: 'If an account is already linked, check your Page access and Instagram permissions in Facebook Business. Otherwise, switch the Instagram account to Business or Creator and link it in the Page settings under Linked accounts > Instagram. A new link can take up to 10 minutes to appear in the list.',
           },
         }
       : undefined,

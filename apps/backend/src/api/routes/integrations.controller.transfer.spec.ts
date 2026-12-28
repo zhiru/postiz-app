@@ -7,6 +7,8 @@ import {
 } from '@gitroom/backend/services/auth/permissions/permission.exception.class';
 import { IntegrationProfileDto } from '@gitroom/nestjs-libraries/dtos/integrations/integration.profile.dto';
 import { IntegrationsController } from './integrations.controller';
+import { createMock } from '@gitroom/nestjs-libraries/test';
+import { IntegrationService } from '@gitroom/nestjs-libraries/database/prisma/integrations/integration.service';
 
 jest.mock('file-type', () => ({ fileTypeFromBuffer: jest.fn() }));
 jest.mock('@gitroom/nestjs-libraries/redis/redis.service', () => ({
@@ -19,6 +21,128 @@ jest.mock('@gitroom/nestjs-libraries/integrations/integration.manager', () => ({
   IntegrationManager: class {},
   socialIntegrationList: [],
 }));
+
+describe('IntegrationsController account selection after a transfer', () => {
+  const org = { id: 'org', users: [{ role: 'USER' }] } as any;
+  const profile = { id: 'active' } as any;
+  const request = { id: 'source', name: 'pages', data: { profileId: 'other' } };
+  const setup = () => {
+    const service = createMock<IntegrationService>();
+    const provider = { reusableAccountAuthorization: true, pages: jest.fn() };
+    const manager = {
+      getSocialIntegration: jest.fn().mockReturnValue(provider),
+      isDashboardCallable: jest.fn().mockReturnValue(true),
+    };
+    const controller = new IntegrationsController(
+      manager as any,
+      service,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    );
+    return { controller, service, provider, manager };
+  };
+
+  it('does not call the provider for an inaccessible channel or a missing member profile', async () => {
+    const { controller, service, manager } = setup();
+    service.getIntegrationById.mockResolvedValue(null);
+    await expect(
+      controller.functionIntegration(org, profile, request)
+    ).rejects.toMatchObject({ status: 404 });
+    expect(service.getIntegrationById).toHaveBeenCalledWith(
+      'org',
+      'source',
+      'active'
+    );
+    await expect(
+      controller.functionIntegration(org, null, request)
+    ).rejects.toMatchObject({ status: 403 });
+    expect(service.getIntegrationById).toHaveBeenCalledTimes(1);
+    expect(manager.getSocialIntegration).not.toHaveBeenCalled();
+  });
+
+  it('uses the scoped account list for reusable authorizations, including its transfer restrictions', async () => {
+    const { controller, service, provider, manager } = setup();
+    service.getIntegrationById.mockResolvedValue({
+      providerIdentifier: 'test',
+    } as any);
+    const items = [{ id: 'page-1', disabledReason: 'no_instagram_linked' }];
+    service.providerAccounts.mockResolvedValue(items);
+    await expect(
+      controller.functionIntegration(org, profile, request)
+    ).resolves.toEqual(items);
+    expect(manager.isDashboardCallable).toHaveBeenCalledWith(provider, 'pages');
+    expect(service.providerAccounts).toHaveBeenCalledWith(
+      'org',
+      'source',
+      'active'
+    );
+    expect(provider.pages).not.toHaveBeenCalled();
+    manager.isDashboardCallable.mockReturnValue(false);
+    await expect(
+      controller.functionIntegration(org, profile, request)
+    ).rejects.toThrow();
+    expect(service.providerAccounts).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects members with no profile on the dedicated picker routes too', async () => {
+    const { controller, service } = setup();
+    expect(() => controller.accountAuthorizations(org, null, 'test')).toThrow(
+      'Profile context required'
+    );
+    expect(() => controller.providerAccounts(org, null, 'source')).toThrow(
+      'Profile context required'
+    );
+    await expect(
+      controller.connectProviderAccounts(org, null, 'source', { accounts: [] })
+    ).rejects.toMatchObject({ status: 403 });
+    expect(service.accountAuthorizations).not.toHaveBeenCalled();
+    expect(service.providerAccounts).not.toHaveBeenCalled();
+    expect(service.connectProviderAccounts).not.toHaveBeenCalled();
+  });
+
+  it('preserves the page selection flow for providers without reusable grants', async () => {
+    const { controller, provider, service } = setup();
+    provider.reusableAccountAuthorization = false;
+    provider.pages.mockResolvedValue([{ id: '1' }]);
+    const channel = {
+      providerIdentifier: 'test',
+      token: 'page-token',
+      internalId: 'account',
+    };
+    service.getIntegrationById.mockResolvedValue(channel as any);
+    service.needsPageSelection.mockReturnValue(false);
+    await expect(
+      controller.functionIntegration(org, profile, request)
+    ).resolves.toEqual([{ id: '1' }]);
+    expect(provider.pages).toHaveBeenCalledWith(
+      'page-token',
+      request.data,
+      'account',
+      channel
+    );
+    expect(service.providerAccounts).not.toHaveBeenCalled();
+  });
+
+  it('also scopes the single-page save to the authenticated profile', async () => {
+    const { controller, service } = setup();
+    await controller.saveProviderPage(org, profile, 'source', request.data);
+    expect(service.saveProviderPage).toHaveBeenCalledWith(
+      'org',
+      'source',
+      request.data,
+      'active'
+    );
+    await expect(
+      controller.saveProviderPage(org, null, 'source', request.data)
+    ).rejects.toMatchObject({ status: 403 });
+    expect(service.saveProviderPage).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('IntegrationsController channel transfer', () => {
   const org = { id: 'source' } as any;

@@ -112,7 +112,8 @@ it('shows a Page without Instagram as not selectable with the reason', () => {
   );
   const page = screen.getByRole('button', { name: /Unlinked Page/ });
   expect(page.getAttribute('aria-disabled')).toBe('true');
-  expect(page.textContent).toMatch(/no Instagram account linked/);
+  expect(page.textContent).toMatch(/Meta did not return a professional Instagram account/);
+  expect(page.textContent).toMatch(/Instagram permissions/);
   expect(page.textContent).toMatch(/Linked accounts > Instagram/);
   fireEvent.click(page);
   expect(page.getAttribute('aria-pressed')).toBeNull();
