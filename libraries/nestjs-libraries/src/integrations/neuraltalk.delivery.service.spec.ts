@@ -29,6 +29,13 @@ describe('NeuralTalkDeliveryService', () => {
       conversationId: '2',
       messageId: '3',
     });
+    expect(x.repo.reservePostOperation).toHaveBeenCalledWith(
+      expect.stringMatching(/^neuraltalk:/),
+      'org',
+      'profile',
+      'hash',
+      { id: 'post', profileId: 'profile', integrationId: 'channel' }
+    );
     expect(x.repo.completePostOperation).toHaveBeenCalled();
     const result = JSON.stringify({
       receipt: { conversationId: '2', messageId: '3' },

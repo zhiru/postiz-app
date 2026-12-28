@@ -3,6 +3,7 @@ import { internalFetch } from '@gitroom/helpers/utils/internal.fetch';
 import { sanitizePostContent } from '@gitroom/helpers/utils/sanitize.post.content';
 export const dynamic = 'force-dynamic';
 import { Metadata } from 'next';
+import { cookies } from 'next/headers';
 import { isGeneralServerSide } from '@gitroom/helpers/utils/is.general.server.side';
 import SafeImage from '@gitroom/react/helpers/safe.image';
 import { PlatformIcon } from '@gitroom/frontend/components/ui/platform.icon.component';
@@ -17,7 +18,7 @@ import { CopyClient } from '@gitroom/frontend/components/preview/copy.client';
 import { getT } from '@gitroom/react/translation/get.translation.service.backend';
 import { RenderPreviewDateClient } from '@gitroom/frontend/components/preview/render.preview.date.client';
 import { ReviewCommentsComponents } from '@gitroom/frontend/components/preview/review.comments.components';
-import { getPlatformIconPath } from '@gitroom/frontend/components/launches/helpers/platform-icon.helper';
+import ImageWithFallback from '@gitroom/react/helpers/image.with.fallback';
 import { LogoTextComponent } from '@gitroom/frontend/components/ui/logo-text.component';
 import { PostEngagement } from '@gitroom/frontend/components/preview/post.engagement';
 import { CreationMethodBadge } from '@gitroom/frontend/components/launches/creation.method.badge';
@@ -42,13 +43,26 @@ export default async function Auth(props: {
 
   const { id } = params;
 
-  const post = await (await internalFetch(`/public/posts/${id}`)).json();
   const token = searchParams?.token;
+  const postId = encodeURIComponent(id);
+  const query = token ? `?token=${encodeURIComponent(token)}` : '';
+  let post = await (
+    await internalFetch(`/public/posts/${postId}${query}`)
+  ).json();
+  // Transferred posts have no public ID-only URL. The calendar can still
+  // request a profile-scoped preview, never as a fallback for a review link.
+  const privatePreview =
+    !post.length && searchParams?.private === 'true' && !token;
+  if (privatePreview) {
+    const showprofile = (await cookies()).get('showprofile')?.value;
+    const response = await internalFetch(`/posts/${postId}/preview`, {
+      headers: showprofile ? { showprofile } : {},
+    });
+    post = response.ok ? await response.json() : [];
+  }
   const reviewInfo = token
     ? await (
-        await internalFetch(
-          `/public/posts/${id}/review?token=${encodeURIComponent(token)}`
-        )
+        await internalFetch(`/public/posts/${postId}/review${query}`)
       ).json()
     : { valid: false };
   const t = await getT();
@@ -62,6 +76,7 @@ export default async function Auth(props: {
   return (
     <PreviewCommentsProvider
       previewId={id}
+      privatePreview={privatePreview}
       postIds={post.map((p: any) => p.id)}
       organizationId={post[0].organizationId}
     >
@@ -84,7 +99,7 @@ export default async function Auth(props: {
                 <RenderPreviewDateClient date={post[0].publishDate} />
               </span>
             </div>
-            {!!searchParams?.share && (
+            {!!searchParams?.share && !privatePreview && (
               <>
                 <div className="w-[1px] h-[20px] bg-blockSeparator" />
                 <CopyClient />
@@ -104,10 +119,13 @@ export default async function Auth(props: {
                   <div>
                     <div className="flex shrink-0 rounded-full relative">
                       <div className="w-[50px] h-[50px] z-[20]">
-                        <img
-                          className="w-full h-full relative z-[20] bg-newBgColor aspect-square rounded-full"
+                        <ImageWithFallback
+                          className="w-full h-full relative z-[20] bg-newBgColor aspect-square rounded-full object-cover"
                           alt={post[0].integration.name}
-                          src={post[0].integration.picture}
+                          src={post[0].integration.picture || '/no-picture.jpg'}
+                          fallbackSrc="/no-picture.jpg"
+                          width={50}
+                          height={50}
                         />
                       </div>
                       <PlatformIcon

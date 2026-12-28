@@ -92,10 +92,26 @@ it('checks exact scoped record and ownership before claiming and deleting, prese
     'page___user',
     '123'
   );
+  expect(x.repository.reservePostOperation).toHaveBeenCalledWith(
+    'remote-delete:org:profile:post:123',
+    'org',
+    'profile',
+    '123',
+    { id: 'post', profileId: 'profile', updatedAt: x.post.updatedAt }
+  );
   expect(x.repository.completePostOperation).toHaveBeenCalledWith(
     expect.stringContaining('org:profile:post:123'),
     expect.objectContaining({ status: 'deleted' })
   );
+});
+it('never deletes from the old owner if a transfer completed during the provider check', async () => {
+  const x = setup();
+  x.repository.reservePostOperation.mockRejectedValue({ status: 409 });
+  await expect(
+    x.service.deleteRemotePost('org', 'profile', 'post', x.input)
+  ).rejects.toMatchObject({ status: 409 });
+  expect(x.provider.deletePublishedPost).not.toHaveBeenCalled();
+  expect(x.repository.completePostOperation).not.toHaveBeenCalled();
 });
 it('rejects stale versions, wrong remote IDs, drafts and missing records before remote calls', async () => {
   for (const kind of ['version', 'id', 'draft', 'missing']) {

@@ -55,18 +55,11 @@ export class ReviewLinksService {
     postId: string;
     orgId: string;
     userId: string;
+    profileId?: string;
     expiresInDays?: number;
     allowComment?: boolean;
     allowApprove?: boolean;
   }) {
-    const post = await this._repository.assertPostOwnedByOrg(
-      params.postId,
-      params.orgId
-    );
-    if (!post) {
-      throw new NotFoundException('Post not found');
-    }
-
     const requestedDays = Number.isFinite(params.expiresInDays as number)
       ? Math.floor(params.expiresInDays as number)
       : DEFAULT_EXPIRATION_DAYS;
@@ -82,6 +75,7 @@ export class ReviewLinksService {
     const record = await this._repository.createReviewLink({
       postId: params.postId,
       organizationId: params.orgId,
+      profileId: params.profileId,
       createdById: params.userId,
       tokenHash,
       expiresAt,
@@ -99,12 +93,22 @@ export class ReviewLinksService {
     };
   }
 
-  listForPost(postId: string, orgId: string) {
-    return this._repository.listForPost(postId, orgId);
+  listForPost(postId: string, orgId: string, profileId?: string) {
+    return this._repository.listForPost(postId, orgId, profileId);
   }
 
-  async revoke(linkId: string, orgId: string) {
-    const result = await this._repository.revoke(linkId, orgId);
+  async revoke(
+    linkId: string,
+    orgId: string,
+    postId: string,
+    profileId?: string
+  ) {
+    const result = await this._repository.revoke(
+      linkId,
+      orgId,
+      postId,
+      profileId
+    );
     if (!result.count) {
       throw new NotFoundException('Review link not found');
     }

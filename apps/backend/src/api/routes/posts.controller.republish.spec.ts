@@ -26,19 +26,21 @@ jest.mock('@gitroom/nestjs-libraries/agent/agent.graph.service', () => ({
 
 import { createMock } from '@gitroom/nestjs-libraries/test';
 import { PostsService } from '@gitroom/nestjs-libraries/database/prisma/posts/posts.service';
+import { ReviewLinksService } from '@gitroom/nestjs-libraries/database/prisma/review-links/review-links.service';
 import { PostsController } from './posts.controller';
 
 const buildController = () => {
   const postsService = createMock<PostsService>();
+  const reviewLinks = createMock<ReviewLinksService>();
   const controller = new PostsController(
     postsService,
     null as any,
     null as any,
-    null as any,
+    reviewLinks,
     null as any
   );
 
-  return { controller, postsService };
+  return { controller, postsService, reviewLinks };
 };
 
 describe('PostsController.changeDate - republicacao explicita', () => {
@@ -83,6 +85,61 @@ describe('PostsController.changeDate - republicacao explicita', () => {
       'schedule',
       true,
       'profile-1'
+    );
+  });
+});
+
+describe('PostsController review access after a transfer', () => {
+  it('uses the checked profile for comments and scopes link operations to the post', async () => {
+    const { controller, postsService, reviewLinks } = buildController();
+    const org = { id: 'org', users: [{ role: 'USER' }] } as any;
+    const profile = { id: 'profile' } as any;
+    postsService.getPostProfileScope.mockResolvedValue({
+      id: 'post',
+      profileId: profile.id,
+    });
+    reviewLinks.listForPost.mockResolvedValue([{ id: 'link' } as any]);
+    await controller.getComments(org, profile, 'post');
+    expect(postsService.getComments).toHaveBeenCalledWith(
+      'post',
+      'org',
+      'profile'
+    );
+    await controller.listReviewLinks(org, profile, 'post');
+    expect(reviewLinks.listForPost).toHaveBeenCalledWith(
+      'post',
+      'org',
+      'profile'
+    );
+    await controller.revokeReviewLink(org, profile, 'post', 'link');
+    expect(reviewLinks.revoke).toHaveBeenCalledWith(
+      'link',
+      'org',
+      'post',
+      'profile'
+    );
+    expect(reviewLinks.listForPost).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('PostsController.getPreview', () => {
+  it('requires the destination organization and an accessible profile for a private preview', async () => {
+    const { controller, postsService } = buildController();
+    const org = { id: 'destination', users: [{ role: 'USER' }] } as any;
+    postsService.getPostsRecursively.mockResolvedValue([
+      { id: 'post', profileId: 'profile', settings: 'private' } as any,
+    ]);
+    expect(await controller.getPreview(org, null, 'post')).toEqual([]);
+    expect(
+      await controller.getPreview(org, { id: 'other' } as any, 'post')
+    ).toEqual([]);
+    expect(
+      await controller.getPreview(org, { id: 'profile' } as any, 'post')
+    ).toEqual([{ id: 'post', profileId: 'profile' }]);
+    expect(postsService.getPostsRecursively).toHaveBeenCalledWith(
+      'post',
+      true,
+      'destination'
     );
   });
 });

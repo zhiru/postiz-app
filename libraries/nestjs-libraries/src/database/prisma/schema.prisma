@@ -403,7 +403,19 @@ model Customer {
   @@unique([orgId, name, deletedAt])
 }
 
+// Only the worker may follow a previous owner for a running workflow.
+// Keeping the ledger separate keeps old organization IDs out of API results.
+model IntegrationTransfer {
+  integrationId        String
+  sourceOrganizationId String
+  createdAt            DateTime    @default(now())
+  integration          Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+
+  @@id([integrationId, sourceOrganizationId])
+}
+
 model Integration {
+  transferHistory        IntegrationTransfer[]
   id                     String                  @id @default(cuid())
   internalId             String
   organizationId         String

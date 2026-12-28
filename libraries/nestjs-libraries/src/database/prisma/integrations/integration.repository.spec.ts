@@ -410,8 +410,19 @@ describe('IntegrationRepository (B1 Etapa 2 - criptografia na escrita)', () => {
         organizationId: 'org-1',
         id: 'source',
         profileId: 'profile-1',
+        transferHistory: { none: {} },
         deletedAt: null,
         disabled: false,
+      });
+    });
+    it('never lists transferred channels as reusable authorizations', async () => {
+      const findMany = jest.fn().mockResolvedValue([]);
+      (prismaMock.model.integration as any).findMany = findMany;
+      await repo.getAccountAuthorizations('org-1', 'provider', 'profile-1');
+      expect(findMany.mock.calls[0][0].where).toMatchObject({
+        organizationId: 'org-1',
+        profileId: 'profile-1',
+        transferHistory: { none: {} },
       });
     });
     it('inserts encrypted credentials without upserting or updating any active account', async () => {

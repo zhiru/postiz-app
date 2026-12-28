@@ -656,6 +656,13 @@ describe('queue mutation locking', () => {
         post.updatedAt.toISOString()
       )
     ).rejects.toThrow('Unknown activation result');
+    expect(repository.reservePostOperation).toHaveBeenCalledWith(
+      'queue:post-1',
+      'org-1',
+      'profile-1',
+      expect.any(String),
+      { id: 'post-1', profileId: 'profile-1', updatedAt: post.updatedAt }
+    );
     expect(repository.releasePostQueueLock).not.toHaveBeenCalled();
   });
   it('checks a stale version before terminating any workflow and releases its unused lock', async () => {

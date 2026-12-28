@@ -515,6 +515,10 @@ it('opens the selected month day in the server-filtered list without creating a 
 
 it('copies captions and post links without changing the publication', async () => {
   const value = props();
+  mockFetch.mockResolvedValueOnce({
+    ok: true,
+    json: async () => [{ id: value.post.id }],
+  });
   value.post.content = 'Paragraph one\n\n📅 Date\n📍 Place';
   render(React.createElement(CalendarItem, value));
   fireEvent.click(screen.getByRole('button', { name: 'Post actions' }));
@@ -529,6 +533,19 @@ it('copies captions and post links without changing the publication', async () =
   expect(mockClipboard).toHaveBeenLastCalledWith('http://localhost/p/post');
   expect(value.editPost).not.toHaveBeenCalled();
   expect(value.deletePost).not.toHaveBeenCalled();
+});
+it('offers review links instead of copying a disabled public preview after a transfer', async () => {
+  mockFetch.mockResolvedValueOnce({ ok: true, json: async () => [] });
+  render(React.createElement(CalendarItem, props()));
+  fireEvent.click(screen.getByRole('button', { name: 'Post actions' }));
+  await act(async () =>
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Copy post link' }))
+  );
+  expect(mockFetch).toHaveBeenCalledWith('/public/posts/post');
+  expect(mockClipboard).not.toHaveBeenCalled();
+  expect(mockModal).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'review-links-post' })
+  );
 });
 it('opens the existing editor to change the date without scheduling automatically', () => {
   const value = props();

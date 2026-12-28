@@ -33,7 +33,7 @@ describe('NeuralTalkConnectionService', () => {
     const credentials = createMock<CredentialService>();
     encryption.encrypt.mockReturnValue('encrypted');
     provider.accounts.mockResolvedValue([{ id: 'tenant', name: 'Account' }]);
-    integrations.getIntegrationsList.mockResolvedValue([]);
+    integrations.getReusableConnections.mockResolvedValue([]);
     provider.validateConnection.mockResolvedValue({
       account: { id: 'tenant', name: 'Account' },
       inbox: {
@@ -88,6 +88,15 @@ describe('NeuralTalkConnectionService', () => {
     expect(x.integrations.createOrUpdateIntegration.mock.calls[0][6]).not.toBe(
       x.integrations.createOrUpdateIntegration.mock.calls[1][6]
     );
+  });
+  it('derives the same inbox key on transfer and on a fresh connection to the destination', async () => {
+    const x = setup();
+    await x.service.connect('org', 'p2', body);
+    const provider = new NeuralTalkProvider();
+    expect(provider.getTransferInternalId(JSON.stringify(body), 'p2')).toEqual(
+      x.integrations.createOrUpdateIntegration.mock.calls[0][6]
+    );
+    expect(() => provider.getTransferInternalId('{}', 'p2')).toThrow();
   });
   it('does not save a channel if credentials or inbox permissions fail', async () => {
     const x = setup();
@@ -234,7 +243,7 @@ describe('NeuralTalkConnectionService', () => {
       deletedAt: null as Date | null,
       refreshNeeded: false,
     };
-    x.integrations.getIntegrationsList.mockResolvedValue([
+    x.integrations.getReusableConnections.mockResolvedValue([
       channel,
       { ...channel, id: 'other-profile', profileId: 'other' },
       { ...channel, id: 'legacy', profileId: null },
@@ -247,13 +256,37 @@ describe('NeuralTalkConnectionService', () => {
       baseUrl: body.baseUrl,
       connections: [{ id: 'channel', name: 'Groups' }],
     });
+    expect(x.integrations.getReusableConnections).toHaveBeenCalledWith(
+      'org',
+      'profile',
+      'neuraltalk'
+    );
     expect(x.credentials.save).not.toHaveBeenCalled();
     expect(x.provider.accounts).not.toHaveBeenCalled();
+  });
+  it('refuses to discover or save accounts from a transferred connection', async () => {
+    const x = setup();
+    x.integrations.getReusableConnection.mockResolvedValue(null);
+    await expect(
+      x.service.accounts('org', 'profile', {
+        savedIntegrationId: 'moved',
+        saveAsDefault: true,
+      })
+    ).rejects.toMatchObject({ status: 404 });
+    expect(x.integrations.getReusableConnection).toHaveBeenCalledWith(
+      'org',
+      'profile',
+      'neuraltalk',
+      'moved'
+    );
+    expect(x.encryption.decrypt).not.toHaveBeenCalled();
+    expect(x.provider.accounts).not.toHaveBeenCalled();
+    expect(x.credentials.save).not.toHaveBeenCalled();
   });
   it('reuses an existing channel credential server-side and saves only the server/token pair', async () => {
     const x = setup();
     x.encryption.decrypt.mockReturnValue(JSON.stringify(body));
-    x.integrations.getIntegrationById.mockResolvedValue({
+    x.integrations.getReusableConnection.mockResolvedValue({
       id: 'channel',
       organizationId: 'org',
       profileId: 'profile',
@@ -302,7 +335,7 @@ describe('NeuralTalkConnectionService', () => {
       { disabled: true },
       { deletedAt: new Date() },
     ]) {
-      x.integrations.getIntegrationById.mockResolvedValue({
+      x.integrations.getReusableConnection.mockResolvedValue({
         ...channel,
         ...extra,
       } as any);

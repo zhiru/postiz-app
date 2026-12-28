@@ -8,13 +8,14 @@ Fork do [Postiz](https://github.com/gitroomhq/postiz-app) (AGPL-3.0).
 ## [Unreleased]
 
 - A seleção de contas do Instagram (Facebook Business) lista também as Páginas que a Meta devolve sem Instagram profissional vinculado, como não selecionáveis e com a orientação de como vincular. O motivo de item não selecionável voltou a aparecer na lista com busca, inclusive para Páginas do Facebook sem permissão concedida.
+- Navegação do Mali Posts com ícones e rótulos lado a lado, cabeçalho compacto e menu móvel acessível. O calendário ganhou um tour opcional com dados fictícios. A prévia usa um avatar padrão quando a imagem do canal está ausente ou indisponível.
 - Super administradores podem convidar outro super administrador em Configurações > Equipe. A opção só aparece para quem já é super administrador e o servidor recusa o convite vindo de administrador ou usuário.
 - Corrigida a seleção do Instagram quando a mesma pessoa autoriza o Facebook Business em mais de um perfil da organização.
 
 - O login direto do Instagram usa as credenciais do produto Instagram Login. O login pelo Facebook Business exibe as permissões que a Meta deixou de conceder.
 
 - O seletor de grupos do calendário lista os grupos da organização, informa quando a lista está vazia e distingue criar um grupo de selecionar um existente.
-- Administradores podem transferir um canal para outro perfil da mesma organização pelo menu do canal no calendário. Posts, métricas, eventos de status e automações do canal acompanham a transferência; a ação é recusada se o perfil de destino usa outro app da rede ou se o canal tem regras de repost ativas.
+- Administradores podem [transferir um canal entre perfis ou organizações](docs/product/transferencia-de-canal.md) pelo calendário. O histórico, os agendamentos, as automações e os recibos de operações concluídas acompanham o canal. A transferência exige o mesmo aplicativo OAuth e é recusada se houver regras de repostagem ou envios sem confirmação. Ao mudar de organização, o sistema revoga os links de revisão antigos e restringe a reutilização da autorização do canal.
 
 - A tela de entrada pode carregar a logo e o favicon da Mali antes do login.
 

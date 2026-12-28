@@ -4,6 +4,7 @@ import { IntegrationService } from '@gitroom/nestjs-libraries/database/prisma/in
 import { Integration } from '@prisma/client';
 import { RefreshIntegrationService } from '@gitroom/nestjs-libraries/integrations/refresh.integration.service';
 import { AnalyticsReportService } from '@gitroom/nestjs-libraries/database/prisma/analytics/analytics.report.service';
+import { workflowChannel } from './transferred.channel';
 
 @Injectable()
 @Activity()
@@ -21,7 +22,7 @@ export class IntegrationsActivity {
 
   @ActivityMethod()
   async getIntegrationsById(id: string, orgId: string) {
-    return this._integrationService.getIntegrationById(orgId, id);
+    return workflowChannel(this._integrationService, orgId, id);
   }
 
   async refreshToken(integration: Integration) {

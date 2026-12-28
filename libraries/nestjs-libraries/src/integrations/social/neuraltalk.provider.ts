@@ -17,10 +17,12 @@ import {
   MediaContent,
   PendingCheckResponse,
   PostDetails,
+  PostOperationTransfers,
   PostResponse,
   SocialProvider,
 } from './social.integrations.interface';
 
+export const NEURALTALK_OPERATION_PREFIX = 'neuraltalk:';
 export const NEURALTALK_DELIVERY_STORE = 'NEURALTALK_DELIVERY_STORE';
 export type NeuralTalkCredentials = {
   baseUrl: string;
@@ -30,6 +32,7 @@ export type NeuralTalkCredentials = {
 };
 export type NeuralTalkReceipt = { conversationId: string; messageId: string };
 export interface NeuralTalkDeliveryStore {
+  postOperationTransfers?: PostOperationTransfers['forPost'];
   execute(
     scope: {
       organizationId: string;
@@ -62,6 +65,22 @@ type Pending = { deliveries: Delivery[] };
 const MAX_MEDIA_BYTES = 50 * 1024 * 1024;
 const identifier = /^[a-zA-Z0-9-]{1,80}$/;
 
+export function neuralTalkInternalId(
+  profileId: string,
+  baseUrl: string,
+  accountId: string,
+  inboxId: string
+) {
+  return (
+    'neuraltalk_' +
+    createHash('sha256')
+      .update(
+        JSON.stringify([profileId, new URL(baseUrl).origin, accountId, inboxId])
+      )
+      .digest('hex')
+  );
+}
+
 @Injectable()
 export class NeuralTalkProvider
   extends SocialAbstract
@@ -75,6 +94,11 @@ export class NeuralTalkProvider
   noNativeRefresh = true;
   requiresCredentialFreeWorkflow = true;
   supportsRecurringPosts = false;
+  postOperationTransfers: PostOperationTransfers = {
+    prefix: NEURALTALK_OPERATION_PREFIX,
+    forPost: (post, source, target) =>
+      this.receipts?.postOperationTransfers?.(post, source, target) ?? null,
+  };
   dto = NeuralTalkDto;
   constructor(
     @Optional()
@@ -150,6 +174,16 @@ export class NeuralTalkProvider
       accountId: data.accountId == null ? undefined : String(data.accountId),
       inboxId: data.inboxId == null ? undefined : String(data.inboxId),
     };
+  }
+
+  getTransferInternalId(accessToken: string, profileId: string) {
+    const auth = this.credentials(accessToken, true);
+    return neuralTalkInternalId(
+      profileId,
+      auth.baseUrl,
+      auth.accountId!,
+      auth.inboxId!
+    );
   }
 
   private async request(
