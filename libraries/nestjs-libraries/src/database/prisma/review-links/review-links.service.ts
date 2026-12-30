@@ -8,7 +8,12 @@ import {
 import { createHash, randomBytes } from 'node:crypto';
 import { ClientInput, LinkInput } from '../../../dtos/studio/studio.dto';
 import { ActorScope, BrandScope } from '../studio/studio.repository';
-import { lstat, realpath } from 'node:fs/promises';
+import {
+  type Asset,
+  localReviewMedia,
+  onDisk,
+  retainAvailableFiles,
+} from './review-media';
 import {
   version as reviewVersion,
   binding,
@@ -17,6 +22,7 @@ import {
 import { ReviewLinksRepository } from './review-links.repository';
 import { pilotBatch, type PilotDraft } from '../posts/pilot-reviews.repository';
 
+export { type Asset, localFile, localReviewMedia } from './review-media';
 export { reviewVersion };
 export const reviewCode = () => randomBytes(12).toString('base64url');
 export const tokenDigest = (v: string) =>
@@ -27,43 +33,6 @@ export function guardReview(
 ) {
   if (!(kind === 'COMMENT' ? link.allowComment : link.allowApprove))
     throw new ForbiddenException('Esta ação não foi autorizada no convite.');
-}
-export function localFile(raw: unknown, origin = process.env.FRONTEND_URL) {
-  if (typeof raw !== 'string') return null;
-  const path =
-    origin && raw.startsWith(origin + '/') ? raw.slice(origin.length) : raw;
-  return /^\/uploads\/(?:pilot|\d{4}\/\d{2}\/\d{2})\/[A-Za-z0-9_-]+\.(?:jpe?g|png|webp|gif|avif|mp4|mov|webm|m4v)$/i.test(
-    path,
-  )
-    ? path
-    : null;
-}
-export type Asset = {
-  path: string | null;
-  alt: string;
-  video: boolean;
-  duration?: number;
-};
-export function localReviewMedia(p: Pick<PilotDraft, 'image'>): Asset[] {
-  try {
-    if (!p.image) return [];
-    const media = JSON.parse(p.image);
-    if (!Array.isArray(media) || media.length > 20) throw new Error();
-    return media.map((file) => {
-      const path = localFile(file?.path);
-      return {
-        path,
-        alt: typeof file?.alt === 'string' ? file.alt.slice(0, 250) : 'Mídia',
-        video: /\.(mp4|mov|webm|m4v)$/i.test(path || ''),
-        duration:
-          typeof file?.durationSeconds === 'number'
-            ? file.durationSeconds
-            : undefined,
-      };
-    });
-  } catch {
-    return [{ path: null, alt: '', video: false }];
-  }
 }
 const clean = (v: string) => v.replace(/<[^>]*>/g, '').trim();
 export function reviewPosition(
@@ -85,14 +54,6 @@ export function reviewPosition(
     ':' +
     String(position % 60).padStart(2, '0')
   );
-}
-async function onDisk(path: string) {
-  try {
-    const file = await lstat(path);
-    return file.isFile() && !!file.size && (await realpath(path)) === path;
-  } catch {
-    return false;
-  }
 }
 async function ensureFiles(files: Asset[]) {
   const results = await Promise.all(
@@ -140,14 +101,7 @@ export class ReviewLinksService {
         files.flatMap((f) => (f.path ? [f.path] : [])),
       ),
     );
-    const unique = Array.from(allowed);
-    for (let i = 0; i < unique.length; i += 20) {
-      await Promise.all(
-        unique.slice(i, i + 20).map(async (path) => {
-          if (!(await onDisk(path))) allowed.delete(path);
-        }),
-      );
-    }
+    await retainAvailableFiles(allowed);
     return posts.map(({ p, files }) => {
       const available = files.every((f) => f.path && allowed.has(f.path));
       const version = reviewVersion(p);

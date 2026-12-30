@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '../generated/client';
-import { pilotAsset, reviewFields } from '../posts/pilot-reviews.repository';
+import { reviewFields, reviewMediaByPath } from '../posts/pilot-reviews.repository';
 import {
   brand,
   BrandScope,
@@ -37,34 +37,13 @@ export class ReviewLinksRepository {
     requested: string[],
     tx?: Prisma.TransactionClient,
   ) {
-    const isPilot = s.profileId === process.env.MALI_PILOT_PROFILE;
-    const paths = [...new Set(requested)].filter(
-      (path) => !path.startsWith('/uploads/pilot/') || pilotAsset(path, s.profileId),
+    const media = await reviewMediaByPath(
+      tx ?? this.store.read,
+      s,
+      requested,
+      s.profileId === process.env.MALI_PILOT_PROFILE,
     );
-    if (!paths.length) return new Set<string>();
-    const origin = process.env.FRONTEND_URL || '';
-    const variants = paths.map((path) => [
-      path,
-      origin + path,
-      path.slice('/uploads/'.length),
-    ]);
-    const allowed = await (tx ?? this.store.read).media.findMany({
-      where: {
-        organizationId: s.organizationId,
-        deletedAt: null,
-        status: 'ready',
-        OR: [
-          { profileId: s.profileId },
-          ...(isPilot ? [{ profileId: null }] : []),
-        ],
-        path: { in: variants.flat() },
-      },
-      select: { path: true },
-    });
-    const known = new Set(allowed.map((row) => row.path));
-    return new Set(
-      paths.filter((_, i) => variants[i].some((path) => known.has(path))),
-    );
+    return new Set(media.keys());
   }
   shared(s: BrandScope, id: string) {
     return this.store.read.post.findFirst({

@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import fs from 'node:fs/promises';
 import {
   BadRequestException,
   ConflictException,
@@ -8,14 +9,15 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { PilotReviewDto } from '../../../dtos/comments/pilot-review.dto';
-import { PilotReviewsService } from './pilot-reviews.service';
+import { binding, PilotReviewsService } from './pilot-reviews.service';
 import { pilotAsset, pilotBatch, PilotReviewsRepository } from './pilot-reviews.repository';
 import type { PilotDraft } from './pilot-reviews.repository';
 
-function sandbox(reel = false) {
+function sandbox(reel = false, catalog?: Map<string, string | null>) {
   process.env.MALI_PILOT_BATCH = 'hml-fixture';
   process.env.MALI_PILOT_PROFILE = 'profile';
-  const post: PilotDraft = {
+  const post: PilotDraft & { reviewLinks: { id: string }[] } = {
+    reviewLinks: [],
     id: 'draft',
     group: 'group',
     title: 'Teste',
@@ -40,9 +42,22 @@ function sandbox(reel = false) {
   const validate = (query: any) => {
     assert.equal(query.where.organizationId, 'org');
     assert.equal(query.where.profileId, 'profile');
-    assert.equal(query.where.batchId, 'hml-fixture');
-    assert.equal(query.where.integration.internalId, 'hml-fixture');
-    assert.equal(query.where.integration.token, 'pilot-offline');
+    assert.equal(query.where.integration.organizationId, 'org');
+    assert.equal(query.where.integration.profileId, 'profile');
+    assert.equal(query.where.integration.deletedAt, null);
+    if (catalog) {
+      assert.ok(!('batchId' in query.where));
+      assert.equal(query.where.remoteDeletedAt, null);
+      assert.equal(query.where.publishClaim, null);
+      assert.deepEqual(query.where.integration.NOT, {
+        internalId: { startsWith: 'hml-' },
+      });
+      assert.deepEqual(query.where.integration.token, { not: 'pilot-offline' });
+    } else {
+      assert.equal(query.where.batchId, 'hml-fixture');
+      assert.equal(query.where.integration.internalId, 'hml-fixture');
+      assert.equal(query.where.integration.token, 'pilot-offline');
+    }
     assert.equal(query.where.integration.disabled, false);
     assert.equal(query.where.state, 'DRAFT');
     assert.equal(query.where.releaseURL, null);
@@ -54,6 +69,18 @@ function sandbox(reel = false) {
     assert.equal(query.select.comments.take, undefined);
   };
   const tx = {
+    media: {
+      findMany({ where }: any) {
+        assert.ok(catalog);
+        assert.equal(where.organizationId, 'org');
+        assert.deepEqual(where.OR, [{ profileId: 'profile' }]);
+        assert.equal(where.status, 'ready');
+        assert.equal(where.deletedAt, null);
+        return [...catalog]
+          .filter(([path]) => where.path.in.includes(path))
+          .map(([path, thumbnail]) => ({ path, thumbnail }));
+      },
+    },
     post: {
       findMany(query: any) {
         validate(query);
@@ -113,6 +140,7 @@ function sandbox(reel = false) {
     });
   };
   return {
+    service,
     post,
     act,
     get,
@@ -124,6 +152,87 @@ function sandbox(reel = false) {
 }
 
 describe('PostQueen pilot review', () => {
+  it('reviews migrated and native drafts only while their brand owns all files', async (t) => {
+    const env = {
+      MALI_PRODUCTION: 'true',
+      MALI_PILOT: 'false',
+      FRONTEND_URL: 'https://review.example',
+    };
+    for (const [key, value] of Object.entries(env)) {
+      const previous = process.env[key];
+      t.after(() => {
+        if (previous === undefined) delete process.env[key];
+        else process.env[key] = previous;
+      });
+      process.env[key] = value;
+    }
+    const video = '/uploads/pilot/reel.mp4';
+    const cover = '/uploads/pilot/capa.jpg';
+    const photo = '/uploads/2026/01/05/slide.jpg';
+    const catalog = new Map<string, string | null>([
+      [video, env.FRONTEND_URL + cover],
+      [photo.slice('/uploads/'.length), null],
+    ]);
+    const foreign = '/uploads/2026/01/05/other.jpg';
+    const files = new Set([video, cover, photo, foreign]);
+    t.mock.method(fs, 'lstat', async (path: string) => ({
+      size: 1,
+      isFile: () => files.has(path),
+    }));
+    t.mock.method(fs, 'realpath', async (path: string) => path);
+
+    const { service, post, get, act, writes } = sandbox(true, catalog);
+    assert.equal((await get()).media[0].thumbnail, cover);
+    post.image = JSON.stringify([{ path: video, thumbnail: photo }]);
+    assert.equal((await get()).media[0].thumbnail, undefined);
+    // Matching strings on a video do not prove ownership of another upload.
+    catalog.set(video, foreign);
+    post.image = JSON.stringify([{ path: video, thumbnail: foreign }]);
+    assert.equal((await get()).media[0].thumbnail, undefined);
+    catalog.set(video, photo);
+    post.image = JSON.stringify([{ path: video, thumbnail: photo }]);
+    assert.equal((await get()).media[0].thumbnail, photo);
+    post.image = JSON.stringify([{ path: env.FRONTEND_URL + photo }]);
+    post.title = null;
+    const native = await get();
+    assert.equal(native.title, post.content);
+    assert.equal(native.media[0].path, photo);
+    assert.equal(native.canSimulate, false);
+    await assert.rejects(
+      act('APPROVAL', { simulate: true }),
+      ForbiddenException,
+    );
+    await act('APPROVAL');
+    assert.equal((await get()).decision, 'APPROVAL');
+    assert.deepEqual(writes, []);
+
+    post.reviewLinks.push({ id: 'invite' });
+    assert.equal((await get()).decision, 'PENDING');
+    await assert.rejects(act('APPROVAL'), ConflictException);
+    const guest = post.comments[0];
+    guest.reviewLinkId = 'invite';
+    guest.reviewLink = { studioVersion: binding(post) };
+    guest.userId = null;
+    assert.equal((await get()).decision, 'APPROVAL');
+    await assert.rejects(act('APPROVAL'), ConflictException);
+    assert.equal(post.comments.length, 1);
+
+    const replay = () =>
+      service.decide('org', 'profile', 'user', 'MANAGER', post.id, {
+        kind: 'APPROVAL',
+        version: native.version,
+        sequence: native.sequence,
+      });
+    files.delete(photo);
+    await assert.rejects(get(), BadRequestException);
+    await assert.rejects(replay(), BadRequestException);
+    files.add(photo);
+    catalog.clear();
+    await assert.rejects(get(), BadRequestException);
+    await assert.rejects(replay(), BadRequestException);
+    assert.equal(post.comments.length, 1);
+  });
+
   it('isolates each brand from the original pilot and other brands', async () => {
     sandbox();
     assert.equal(pilotBatch('profile'), 'hml-fixture');
@@ -168,11 +277,19 @@ describe('PostQueen pilot review', () => {
   it('keeps valid drafts visible when another draft has unreadable or cross-brand media', async () => {
     const { post } = sandbox();
     const service = new PilotReviewsService({
-      list: async () => [
-        { ...post, id: 'unreadable', image: '{' },
-        { ...post, id: 'foreign', image: JSON.stringify([{ path: '/uploads/pilot/brand-other-01.jpg' }]) },
-        post,
-      ],
+      list: async () => ({
+        posts: [
+          { ...post, id: 'unreadable', image: '{' },
+          {
+            ...post,
+            id: 'foreign',
+            image: JSON.stringify([
+              { path: '/uploads/pilot/brand-other-01.jpg' },
+            ]),
+          },
+          post,
+        ],
+      }),
     } as never);
     const batch = await service.list('org', 'profile', 'Reviewer', 'MANAGER');
     assert.ok(batch.unavailable);

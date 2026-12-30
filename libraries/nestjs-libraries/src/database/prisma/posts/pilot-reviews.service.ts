@@ -13,7 +13,10 @@ import {
   pilotAsset,
   PilotReviewsRepository,
   ReviewWrite,
+  type InternalDraft,
+  type ReviewMedia,
 } from './pilot-reviews.repository';
+import { localFile, retainAvailableFiles } from '../review-links/review-media';
 
 const canConfirm = (role: ProfileRole) =>
   role === 'OWNER' || role === 'MANAGER';
@@ -46,7 +49,28 @@ export function sameEdition(p:PilotDraft,c:PilotDraft['comments'][number],curren
   return c.reviewVersion===current && (!c.reviewLinkId || c.reviewLink?.studioVersion===binding(p));
 }
 
-function media(p: PilotDraft, profileId: string) {
+async function filterAvailableMedia(catalog: ReviewMedia | undefined) {
+  if (!catalog) return;
+  const paths = new Set(catalog.keys());
+  for (const poster of catalog.values()) {
+    if (poster) paths.add(poster);
+  }
+  await retainAvailableFiles(paths);
+  for (const [path, poster] of catalog) {
+    if (!paths.has(path)) catalog.delete(path);
+    else if (poster && !paths.has(poster)) catalog.set(path, null);
+  }
+}
+
+function previewTitle(p: PilotDraft) {
+  return (
+    p.title?.trim() ||
+    p.content.trim().split('\n', 1)[0].slice(0, 90) ||
+    p.integration.name
+  );
+}
+
+function media(p: PilotDraft, profileId: string, catalog?: ReviewMedia) {
   let files: unknown;
   try {
     files = JSON.parse(p.image || '[]');
@@ -56,54 +80,69 @@ function media(p: PilotDraft, profileId: string) {
   if (!Array.isArray(files) || files.length < 1 || files.length > 20)
     throw new BadRequestException('Revise a mídia do rascunho.');
 
-  // Native uploads use absolute URLs. Older pilots stored the same local path.
-  const origin = process.env.FRONTEND_URL;
-  const local = (raw: unknown) =>
-    origin && typeof raw === 'string' && raw.startsWith(origin + '/')
-      ? raw.slice(origin.length)
-      : raw;
-  return files.map(
-    (item: { path: string; alt?: string; durationSeconds?: number; thumbnail?: string }) => {
-      const path = local(item?.path);
-      if (
-        typeof path !== 'string' ||
-        !pilotAsset(path, profileId)
-      ) {
-        throw new BadRequestException('Revise a mídia do rascunho.');
-      }
-      const cover = local(item.thumbnail) ??
-        (path === '/uploads/pilot/reel.mp4' ? '/uploads/pilot/capa.jpg' : undefined);
-      return {
-        thumbnail:
-          path.endsWith('.mp4') && typeof cover === 'string' &&
-          /\.(jpg|png)$/.test(cover) && pilotAsset(cover, profileId)
-            ? cover
-            : undefined,
-        durationSeconds: item.durationSeconds,
-        path,
-        alt: item.alt || p.title,
-      };
-    },
-  );
+  // The private preview renders a single MP4 or a deck of images.
+  const single = files.length === 1;
+  return files.map((item) => {
+    const path = localFile(item?.path);
+    const video = single && path?.endsWith('.mp4');
+    if (
+      !path ||
+      !(catalog ? catalog.has(path) : pilotAsset(path, profileId)) ||
+      (!video && !/\.(?:jpe?g|png|webp|gif|avif)$/i.test(path))
+    ) {
+      throw new BadRequestException('Revise a mídia do rascunho.');
+    }
+    const cover = localFile(
+      item.thumbnail ??
+        (path === '/uploads/pilot/reel.mp4'
+          ? '/uploads/pilot/capa.jpg'
+          : undefined),
+    );
+    const validCover =
+      video &&
+      cover &&
+      (catalog
+        ? catalog.get(path) === cover
+        : /\.(jpg|png)$/.test(cover) && pilotAsset(cover, profileId));
+    return {
+      thumbnail: validCover ? cover : undefined,
+      durationSeconds:
+        typeof item.durationSeconds === 'number'
+          ? item.durationSeconds
+          : undefined,
+      path,
+      alt:
+        typeof item.alt === 'string' && item.alt.trim()
+          ? item.alt
+          : previewTitle(p),
+    };
+  });
 }
 
-function preview(p: PilotDraft, profileId: string) {
+function preview(p: InternalDraft, profileId: string, catalog?: ReviewMedia) {
   const current = version(p);
   const choice = p.comments.find(
-    (c) => sameEdition(p,c,current) && c.kind !== 'COMMENT',
+    (c) => sameEdition(p, c, current) && c.kind !== 'COMMENT',
   );
+  const awaitingClient =
+    catalog &&
+    p.reviewLinks.length > 0 &&
+    choice?.kind === 'APPROVAL' &&
+    !p.reviewLinks.some((link) => link.id === choice.reviewLinkId);
   return {
     id: p.id,
-    title: p.title,
+    title: previewTitle(p),
     caption: p.content,
     date: p.publishDate,
-    canSimulate: process.env.MALI_PRODUCTION !== 'true' && p.publishDate.getTime() > Date.now() + 30000,
-    channel: p.integration.profile,
-    media: media(p, profileId),
+    canSimulate:
+      process.env.MALI_PRODUCTION !== 'true' &&
+      p.publishDate.getTime() > Date.now() + 30000,
+    channel: p.integration.profile || p.integration.name,
+    media: media(p, profileId, catalog),
     version: current,
     edition: edition(p),
     sequence: p.comments[0]?.reviewSequence ?? 0,
-    decision: choice?.kind || 'PENDING',
+    decision: awaitingClient ? 'PENDING' : choice?.kind || 'PENDING',
     simulatedFor: choice?.simulatedFor || null,
     history: p.comments.map((c) => ({
       by: c.user?.name || c.guestName || 'Equipe',
@@ -119,10 +158,11 @@ function preview(p: PilotDraft, profileId: string) {
 }
 
 function prepare(
-  p: PilotDraft | null,
+  p: InternalDraft | null,
   body: PilotReviewDto,
   userId: string,
   profileId: string,
+  catalog?: ReviewMedia,
 ): ReviewWrite | null {
   if (!p) throw new NotFoundException('Rascunho indisponível.');
   const current = version(p);
@@ -131,9 +171,14 @@ function prepare(
     (c) => sameEdition(p,c,current) && c.kind !== 'COMMENT',
   );
   const text = body.comment?.trim() ?? '';
-  const files = media(p, profileId);
+  const files = media(p, profileId, catalog);
   if (body.version !== current)
     throw new ConflictException('A versão mudou. Confira a peça atualizada.');
+  if (catalog && p.reviewLinks.length && body.kind === 'APPROVAL') {
+    throw new ConflictException(
+      'Esta peça exige aprovação pelo link do cliente. Use os comentários para a revisão interna.',
+    );
+  }
   if (
     body.kind === 'APPROVAL' &&
     latest?.kind === body.kind &&
@@ -208,12 +253,13 @@ export class PilotReviewsService {
     name: string | null,
     role: ProfileRole,
   ) {
-    const posts = await this.repo.list(org, profile);
+    const { posts, media } = await this.repo.list(org, profile);
+    await filterAvailableMedia(media);
     const visible: ReturnType<typeof preview>[] = [];
     let invalid: BadRequestException | undefined;
     for (const post of posts) {
       try {
-        visible.push(preview(post, profile));
+        visible.push(preview(post, profile, media));
       } catch (error) {
         if (!(error instanceof BadRequestException)) throw error;
         invalid = error;
@@ -238,8 +284,15 @@ export class PilotReviewsService {
     )
       throw new ForbiddenException();
     try {
-      return await this.repo.record(org, profile, id, userId, (post) =>
-        prepare(post, body, userId, profile),
+      return await this.repo.record(
+        org,
+        profile,
+        id,
+        userId,
+        async (post, media) => {
+          await filterAvailableMedia(media);
+          return prepare(post, body, userId, profile, media);
+        },
       );
     } catch (e: any) {
       if (['P2002', 'P2025', 'P2034'].includes(e?.code)) {
