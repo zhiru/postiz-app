@@ -2072,3 +2072,11 @@ submission, and stops if the brand changes during confirmation. The connections
 screen now distinguishes a Google project awaiting API access from a broken
 credential. The nine new i18n keys cover those states and the attachment picker.
 The API, routes, gates and animation lists are unchanged.
+
+## Mali Posts reconnection review
+
+The Connections screen has used `ms_prepare_new_connection` for its
+“Review reconnection” button since `d52379d`. The English and both Portuguese
+translations shipped with the button. The i18n baseline now includes that
+existing key so the guard can detect its removal. The API, routes, gates and
+animation lists are unchanged.
