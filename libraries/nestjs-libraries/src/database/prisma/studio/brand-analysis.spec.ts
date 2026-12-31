@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import http from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
+import { EventEmitter } from 'node:events';
 import {
   analyzeBrand,
   excerpts,
@@ -43,15 +46,150 @@ test('only eight text values are allowed, without missing facts or commands', ()
     { name: 'y', content: 'text' },
   ]);
   assert(parts[0].shortened);
-  assert.equal(parts[0].text.length, 2250);
+  assert.equal(parts[0].text.length, 825);
   assert.equal(parts[1].text, 'text');
   const data = JSON.parse(inferenceBody(parts));
   assert(!data.tools);
+  assert.equal(data.max_tokens, 360);
   assert.equal(data.messages[1].role, 'user');
   assert.equal(
     data.messages[1].content,
     JSON.stringify({ fontes: parts.map((x) => x.text) }),
   );
+});
+
+test('a long page retains the start and late constraints under the shared CPU budget', () => {
+  const text =
+    'A marca faz cadernos. ' +
+    'Agenda de notícias. '.repeat(390) +
+    'Público: estudantes. Não prometa frete grátis.';
+  const inputs = Array.from({ length: 6 }, (_, i) => ({
+    name: 'doc' + i,
+    content: text,
+  }));
+  const evidence = excerpts(inputs);
+  assert.equal(evidence.length, 6);
+  assert(evidence.reduce((n, v) => n + v.text.length, 0) <= 1650);
+  for (const part of evidence) {
+    assert(part.shortened);
+    assert.match(part.text, /^A marca faz cadernos\./);
+    assert.match(part.text, /Público: estudantes\./);
+    assert.match(part.text, /Não prometa frete grátis\.$/);
+    assert.equal(part.text.match(/Agenda de notícias/g)?.length, 1);
+  }
+  const [long] = excerpts([
+    {
+      name: 'long',
+      content:
+        'Oficina Sol ' + 'Detalhes '.repeat(220) + '. Não prometa prazo.',
+    },
+  ]);
+  assert.match(long.text, /^Oficina Sol/);
+  assert.match(long.text, /Não prometa prazo\.$/);
+  assert.throws(() => suggestions({ targetAudience: 'Everyone' }), {
+    status: 422,
+  });
+});
+
+test('a shortened introduction preserves a later prohibition, never part of one', async () => {
+  const store = {} as StudioRepository;
+  const payload = (content: string) => ({
+    ...input,
+    sources: [{ name: 'demo', content }],
+  });
+  const result = await analyzeBrand(
+    store,
+    scope,
+    payload('Oficina Sol ' + 'Detalhes '.repeat(220) + '. Não prometa prazo.'),
+    async () => empty(),
+  );
+  assert.equal(result.values.contentRestrictions, 'Não prometa prazo.');
+  const multiline = await analyzeBrand(
+    store,
+    scope,
+    payload(
+      'Manual da oficina\r\n' +
+        'Detalhes '.repeat(240) +
+        '\nNão use fotos de clientes.',
+    ),
+    async () => empty(),
+  );
+  assert.equal(
+    multiline.values.contentRestrictions,
+    'Não use fotos de clientes.',
+  );
+  await assert.rejects(
+    analyzeBrand(
+      store,
+      scope,
+      payload('Não use ' + 'dados '.repeat(320) + 'sem autorização.'),
+      async () => assert.fail('clipped restriction'),
+    ),
+    { status: 400 },
+  );
+});
+
+test('an interrupted analysis releases the slot and keeps a retry available', async (t) => {
+  const controller = new AbortController();
+  const store = {} as StudioRepository;
+  const source = {
+    ...input,
+    sources: [{ name: 'exemplo', content: 'Oficina fictícia de bicicletas.' }],
+  };
+  const clock = t.mock.method(AbortSignal, 'timeout', (ms: number) => {
+    assert.equal(ms, 58000);
+    return controller.signal;
+  });
+  let calls = 0;
+  const stub = t.mock.method(
+    http,
+    'request',
+    (options: { signal: AbortSignal }, respond: (r: EventEmitter) => void) => {
+      const req = Object.assign(new EventEmitter(), {
+        end() {
+          if (++calls === 1) {
+            options.signal.addEventListener(
+              'abort',
+              () => req.emit('error', new Error('aborted')),
+              { once: true },
+            );
+            return;
+          }
+          const res = Object.assign(new EventEmitter(), { statusCode: 200 });
+          respond(res);
+          const content = JSON.stringify({
+            ...empty(),
+            brandDescription: 'Oficina',
+          });
+          res.emit(
+            'data',
+            Buffer.from(
+              JSON.stringify({
+                choices: [{ finish_reason: 'stop', message: { content } }],
+              }),
+            ),
+          );
+          res.emit('end');
+        },
+      });
+      return req;
+    },
+  );
+  syncBuiltinESMExports();
+  try {
+    const first = analyzeBrand(store, scope, source);
+    await assert.rejects(analyzeBrand(store, scope, source), { status: 409 });
+    const failure = assert.rejects(first, { status: 422 });
+    controller.abort();
+    await failure;
+    const retry = await analyzeBrand(store, scope, source);
+    assert.equal(retry.values.brandDescription, 'Oficina');
+    assert.equal(calls, 2);
+  } finally {
+    clock.mock.restore();
+    stub.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 test('source requests reject credentials, destinations, wrong scope and excessive context', async () => {
