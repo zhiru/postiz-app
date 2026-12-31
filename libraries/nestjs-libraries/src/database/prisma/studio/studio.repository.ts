@@ -72,6 +72,8 @@ type StudioModels =
   | 'userOrganization'
   | 'profileKnowledgeDocument'
   | 'profilePersona'
+  | 'brandReviewPlan'
+  | 'brandReviewPolicy'
   | 'studioInvite'
   | 'aiProviderCredential'
   | 'providerCredential'

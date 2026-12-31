@@ -776,6 +776,7 @@ model Comments {
 }
 
 model Post {
+  brandReviewPlan BrandReviewPlan?
   remoteDeletedAt DateTime?
   maliMetricSnapshots MaliPostMetricSnapshot[] @relation("LegacyMaliMetrics")
   id                         String                    @id @default(cuid())
@@ -2584,6 +2585,7 @@ enum ProfileRole {
 }
 
 model Profile {
+  brandReviewPolicy BrandReviewPolicy?
   autoReplyEnabled Boolean @default(false)
   autoReplyTemplate String?
   studioInvites StudioInvite[]
@@ -2632,6 +2634,58 @@ enum KnowledgeDocumentStatus {
   PROCESSING
   READY
   FAILED
+}
+
+enum BrandReviewRule {
+  MANUAL
+  MANAGER
+  OWNER
+  CLIENT
+  FLEX
+}
+
+enum BrandReviewStage {
+  WAITING_CLIENT
+  WAITING_OWNER
+  CHANGES
+  HELD
+  EXPIRED
+  VALIDATING
+  NEEDS_ATTENTION
+  SCHEDULED
+}
+
+// A new revision invalidates older decisions even if the same rule returns.
+model BrandReviewPolicy {
+  profileId      String          @id
+  organizationId String
+  rule           BrandReviewRule
+  reviewerId     String?
+  finalId        String?
+  revision       String          @default(uuid())
+  updatedBy      String
+  updatedAt      DateTime        @updatedAt
+  profile        Profile         @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  @@index([organizationId])
+}
+
+// One current state per item. Comments retain the immutable review history.
+// HELD is terminal for automation. It is never polled for future publication.
+model BrandReviewPlan {
+  postId         String           @id
+  organizationId String
+  profileId      String
+  revision       String
+  binding        String
+  route          BrandReviewRule
+  stage          BrandReviewStage
+  sequence       Int
+  operatorId     String?
+  reviewLinkId   String?
+  slot           DateTime
+  updatedAt      DateTime         @updatedAt
+  post           Post             @relation(fields: [postId], references: [id], onDelete: Cascade)
+  @@index([organizationId, profileId])
 }
 
 model ProfileKnowledgeDocument {

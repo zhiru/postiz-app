@@ -1,3 +1,4 @@
+import { advanceReview, policyFor, reviewStatus, type Receipt } from '../posts/brand-review';
 import {
   Injectable,
   BadRequestException,
@@ -108,6 +109,7 @@ export class ReviewLinksService {
       return {
         id: p.id,
         version: binding(p),
+        workflow: reviewStatus(p),
         title: p.title,
         caption: p.content,
         date: p.publishDate,
@@ -158,6 +160,9 @@ export class ReviewLinksService {
       throw new ConflictException(
         'A publicação mudou. Atualize e confira a nova versão antes de compartilhar.',
       );
+    const policy = policyFor(draft);
+    if (policy && b.approve && !['CLIENT','FLEX'].includes(policy.rule))
+      throw new ConflictException('Esta marca exige aprovação final interna. Gere um link para comentários.');
     const files = localReviewMedia(draft);
     if (files.some((f) => !f.path))
       throw new BadRequestException(
@@ -208,6 +213,8 @@ export class ReviewLinksService {
         );
         await ensureFiles(files);
         if (b.action === 'media') return { path: files[0].path };
+        const workflow = reviewStatus(p);
+        let receipt: Receipt | undefined;
         if (b.action === 'respond') {
           guardReview(b.kind, link);
           if (b.sequence !== sequence)
@@ -224,6 +231,11 @@ export class ReviewLinksService {
             b.position != null && b.kind !== 'APPROVAL'
               ? reviewPosition(media, b.position, b.mediaIndex)
               : null;
+          const change = await advanceReview(tx, {
+            organizationId: link.organizationId,
+            profileId: link.studioProfileId,
+          }, p, { kind: b.kind, sequence: sequence + 1, linkId: link.id, confirmSchedule: b.confirmSchedule });
+          receipt = change?.receipt;
           await tx.comments.create({
             data: {
               postId: p.id,
@@ -252,7 +264,7 @@ export class ReviewLinksService {
           select: { id: true },
         });
         if (b.action === 'respond')
-          return { saved: true, sequence: sequence + 1 };
+          return { saved: true, sequence: sequence + 1, ...receipt };
         return {
           kind: 'review',
           title: p.title,
@@ -263,7 +275,9 @@ export class ReviewLinksService {
           sequence,
           media: media.map(({ alt, video }) => ({ alt, video })),
           comment: link.allowComment,
-          approve: link.allowApprove,
+          approve: link.allowApprove && (!workflow || workflow.stage === 'WAITING_CLIENT'),
+          waiting: !!(link.allowApprove && workflow && ['INTERNAL','CHANGES'].includes(workflow.stage)),
+          automatic: !!(link.allowApprove && workflow?.stage === 'WAITING_CLIENT' && workflow.enabled && !workflow.expired),
           expiresAt: link.expiresAt,
           history: p.comments
             .filter((c) => c.reviewLinkId === link.id)

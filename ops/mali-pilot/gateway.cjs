@@ -969,6 +969,16 @@ async function serve(req, res) {
     )
   )
     return refuse(res);
+  if (googleClient && path === "/marca/persona") {
+    // Only this authenticated document needs the Google consent popup and Drive.
+    const policy = res.getHeader("Content-Security-Policy");
+    res.setHeader("Content-Security-Policy", policy
+      .replace("script-src 'self' 'unsafe-inline';", "script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client;")
+      .replace("style-src 'self' 'unsafe-inline';", "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style;")
+      .replace("connect-src 'self';", "connect-src 'self' https://accounts.google.com/gsi/ https://www.googleapis.com/drive/v3/; frame-src https://accounts.google.com/gsi/;"));
+    res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  }
   return forward(req, res, url, false, session);
 }
 

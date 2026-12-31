@@ -15,7 +15,8 @@ import type { PostsService } from '../posts/posts.service';
 import { z } from 'zod';
 import { Prisma, Post } from '../generated/client';
 import { PilotDraft, reviewFields } from '../posts/pilot-reviews.repository';
-import { sameEdition } from '../posts/pilot-reviews.service';
+import { binding, sameEdition } from '../posts/review-version';
+import { automaticReviews, currentPlan, eligible, policyFor, type Receipt } from '../posts/brand-review';
 import {
   ActorScope,
   brand,
@@ -342,7 +343,12 @@ export class StudioInstagramService implements OnModuleInit, OnModuleDestroy {
       if (old.reviewLinks.length || old.comments.length)
         reviewDate = old.publishDate.toISOString();
     }
+    const policy = postId ? null : await this.store.read.brandReviewPolicy.findUnique({
+      where: { profileId: s.profileId },
+      select: { rule: true },
+    });
     return {
+      ...(policy && policy.rule !== 'MANUAL' ? { requiresReview: true } : {}),
       profileId: s.profileId,
       brand: profile.name,
       channel,
@@ -351,10 +357,45 @@ export class StudioInstagramService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  // This operation receives an in-process receipt from the committed decision,
+  // never a DTO. A failed attempt stays a draft. No scan, catch-up or replay.
+  async afterReview<T extends object>(result: T, postsService: PostsService) {
+    const { event, ...response } = result as T & Partial<Receipt>;
+    if (!event) return result;
+    const { scope, postId, revision, sequence } = event;
+    const where = { ...brand(scope), postId, revision, sequence, stage: 'VALIDATING' as const };
+    try {
+      if (!automaticReviews()) throw review();
+      const { actor, p } = await this.store.atomic(async tx => {
+        const plan = await tx.brandReviewPlan.findFirst({ where });
+        if (!plan?.operatorId || +plan.slot <= Date.now() + 60000) throw review();
+        const actor = await this.operator(tx, scope, plan.operatorId);
+        const p = await tx.post.findFirst({
+          where: { ...brand(scope), ...ready, id: postId, state: 'DRAFT', publishClaim: null },
+          select: reviewState(scope.organizationId),
+        });
+        if (!p || plan.binding !== binding(p)) throw changed();
+        return { actor, p };
+      });
+      const { channel } = await this.options(actor, postId);
+      if (p.integrationId !== channel.id) throw changed();
+      await this.schedule(actor, {
+        ...fromRow(p), channel, profile: scope.profileId, postId, request: randomUUID(),
+        revision: p.updatedAt.toISOString(), when: p.publishDate.toISOString(),
+        confirmation: 'publish-instagram',
+      }, b => validateSubmission(postsService, scope.organizationId, b), event);
+      return { ...response, schedule: 'SCHEDULED' };
+    } catch {
+      await this.store.read.brandReviewPlan.updateMany({ where, data: { stage: 'NEEDS_ATTENTION' } });
+      return { ...response, schedule: 'NEEDS_ATTENTION' };
+    }
+  }
+
   async schedule(
     s: ActorScope,
     raw: unknown,
     validate: (b: Submission) => Promise<void>,
+    receipt?: Receipt['event'],
   ) {
     if (!deliveriesEnabled() || !liveStoryAccess(s))
       throw new ForbiddenException();
@@ -362,6 +403,8 @@ export class StudioInstagramService implements OnModuleInit, OnModuleDestroy {
     if (!parsed.success) throw checkEditor();
     const b = parsed.data;
     if (b.profile !== s.profileId) throw new ForbiddenException();
+    if (receipt && (!automaticReviews() || !b.postId || b.postId !== receipt.postId || b.when === 'now' ||
+      receipt.scope.profileId !== s.profileId || receipt.scope.organizationId !== s.organizationId)) throw review();
     const { channel, revision } = await this.options(s, b.postId);
     if (channel.id !== b.channel.id || channel.handle !== b.channel.handle)
       throw new ForbiddenException();
@@ -452,6 +495,30 @@ export class StudioInstagramService implements OnModuleInit, OnModuleDestroy {
         if (p.publishClaim && p.publishClaim.split(':')[5] !== stamp)
           throw review();
         matchApproval(p, b, date);
+        const rule = policyFor(p);
+        if (receipt && !rule) throw review();
+        if (rule && p.state !== 'DRAFT') throw review();
+        if (rule) {
+          const plan = currentPlan(p, rule);
+          const decision = p.comments.find(c => c.kind !== 'COMMENT');
+          if (!plan || !decision || decision.kind !== 'APPROVAL' || decision.simulatedFor ||
+            +plan.slot !== +date || !plan.operatorId || plan.sequence !== decision.reviewSequence ||
+            (plan.route === 'CLIENT' ? (!plan.reviewLinkId || plan.reviewLinkId !== decision.reviewLinkId)
+              : plan.operatorId !== decision.userId)) throw review();
+          if (receipt) {
+            if (!automaticReviews() || plan.stage !== 'VALIDATING' || plan.operatorId !== s.userId ||
+              plan.sequence !== receipt.sequence || plan.revision !== receipt.revision ||
+              +date <= Date.now() + 60000 || p.publishClaim) throw review();
+          } else if (!['HELD','NEEDS_ATTENTION'].includes(plan.stage)) throw review();
+          if (!rule.reviewerId || !await tx.profileMember.findFirst({
+            where: { ...eligible(s), userId: rule.reviewerId }, select: { id: true },
+          })) throw review();
+          await this.operator(tx, s, plan.operatorId);
+          await tx.brandReviewPlan.update({
+            where: { ...brand(s), postId: id, revision: plan.revision, sequence: plan.sequence, stage: plan.stage },
+            data: { stage: 'SCHEDULED' },
+          });
+        } else if (receipt || (p.state === 'DRAFT' && p.brandReviewPlan)) throw review();
         data.publishClaim = claim + ':' + stamp + ':' + creative(job);
         await tx.post.update({
           where: {
@@ -463,6 +530,13 @@ export class StudioInstagramService implements OnModuleInit, OnModuleDestroy {
           data,
         });
       } else {
+        // The editor can submit a new item without a draft. A managed brand
+        // must always enter via the reviewed, version-bound draft path.
+        const policy = await tx.brandReviewPolicy.findUnique({
+          where: { profileId: s.profileId },
+          select: { rule: true },
+        });
+        if (receipt || (policy && policy.rule !== 'MANUAL')) throw review();
         await tx.post.create({
           data: { id, ...data, group: randomUUID(), creationMethod: 'WEB' },
         });
@@ -671,6 +745,16 @@ export class StudioInstagramService implements OnModuleInit, OnModuleDestroy {
             },
             select: reviewState(s.organizationId),
           });
+          if (current && policyFor(current) && !current.brandReviewPlan) throw review();
+          if (current?.brandReviewPlan) {
+            const rule = policyFor(current);
+            const plan = current.brandReviewPlan;
+            if (!rule || plan.revision !== rule.revision || plan.stage !== 'SCHEDULED' ||
+              plan.organizationId !== s.organizationId || plan.profileId !== s.profileId ||
+              +plan.slot !== +row.publishDate || !plan.operatorId || !rule.reviewerId) throw review();
+            await this.operator(tx, s, plan.operatorId);
+            await this.operator(tx, s, rule.reviewerId);
+          }
           if (
             current?.integration.profile?.toLowerCase() !== channel.handle ||
             reviewStamp(current) !== stamp

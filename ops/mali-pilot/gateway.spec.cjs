@@ -21,6 +21,8 @@ test('browser round trip keeps the pilot link and refuses a forged or repeated f
   });
   const forwarded = [];
   t.mock.method(global, 'fetch', async (destination, options) => {
+    if (['http://frontend:4200/marca/persona','http://frontend:4200/marca/revisao'].includes(destination))
+      return new Response('<html></html>',{headers:{'content-type':'text/html'}});
     if (destination === 'http://backend:3000/integrations/list') {
       forwarded.push(options.headers.showprofile);
       return Response.json({integrations:[]});
@@ -166,6 +168,19 @@ test('browser round trip keeps the pilot link and refuses a forged or repeated f
   assert.equal(ok.headers.get('location'),'/piloto?marca=flor&post=card-2');
   assert.match(ok.headers.get('set-cookie'),/^__Host-pq-studio=[0-9a-f]{64}; Path=\/; Secure; HttpOnly/);
   assert.equal((await finish({origin:endpoint,cookie})).status,401);
+  await t.test('Google consent and Drive only in the authenticated document import page', async () => {
+    const key = 'content-security-policy';
+    const headers = {cookie:ok.headers.get('set-cookie').split(';')[0]};
+    for (const page of [await request('/marca/persona'), await request('/marca/revisao', {headers})])
+      assert.doesNotMatch(page.headers.get(key) || '', /www\.googleapis\.com|accounts\.google\.com/);
+    const doc = await request('/marca/persona', {headers});
+    assert.equal(doc.status,200);
+    const policy = doc.headers.get(key);
+    assert.ok(policy.includes("script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client;"));
+    assert.ok(policy.includes("connect-src 'self' https://accounts.google.com/gsi/ https://www.googleapis.com/drive/v3/;"));
+    assert.ok(policy.includes("frame-ancestors 'none';"));
+    assert.equal(doc.headers.get('cross-origin-opener-policy'), 'same-origin-allow-popups');
+  });
   await t.test('a stale workspace never falls back to the default brand', async () => {
     const session = ok.headers.get('set-cookie').split(';')[0];
     for (const path of ['integrations/list','posts/list','posts','media','analytics/posts',

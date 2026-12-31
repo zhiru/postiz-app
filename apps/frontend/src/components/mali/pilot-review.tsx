@@ -15,11 +15,16 @@ import {
   ChevronRightIcon,
 } from '@gitroom/frontend/components/ui/icons';
 import { Skeleton } from '@gitroom/react/ui/skeleton';
+import { WorkspacePicker, tabHeaders } from './workspace-picker';
 import { Pick } from './studio/pick';
 import s from './pilot-review.module.css';
 
 type Kind = 'APPROVAL' | 'COMMENT' | 'CHANGE_REQUEST' | 'REVISE';
 type Draft = {
+  workflow?: {
+    rule: string; revision: string; stage: string; clientRequired: boolean;
+    canApprove: boolean; flexible: boolean; enabled: boolean; expired: boolean;
+  };
   id: string;
   edition: number;
   version: string;
@@ -45,6 +50,9 @@ type Draft = {
 };
 type Batch = { name: string; canConfirm: boolean; posts: Draft[]; unavailable?: boolean };
 type Pending = {
+  policyRevision?: string;
+  route?: string;
+  confirmSchedule: boolean;
   kind: Kind;
   position: number;
   version: string;
@@ -58,7 +66,7 @@ const studio = process.env.NEXT_PUBLIC_MALI_STUDIO === 'true';
 function usePilotBrands() {
   const fetch = useFetch();
   return useSWR<PilotBrand[]>(studio ? '/profiles' : null, async (key) => {
-    const res = await fetch(key);
+    const res = await fetch(key, tabHeaders());
     if (!res.ok) throw new Error('Profiles unavailable');
     return res.json();
   }, { shouldRetryOnError: false });
@@ -159,6 +167,7 @@ export function PilotReview() {
           ) : (
             <p role="alert">
               {t('mp_unavailable', 'This draft is unavailable for review.')}
+              <WorkspacePicker review />
               <a href="/marca/revisao">{t('ms_brand_management', 'Brand management')}</a>
             </p>
           )}
@@ -236,13 +245,14 @@ function BrandReviews({ brand, brands }: { brand?: PilotBrand; brands?: PilotBra
         <div className={s.banner}>
           <Mark name="shield" />
           {process.env.NEXT_PUBLIC_MALI_PRODUCTION === 'true'
-            ? t('ml_review_only', 'Approvals do not publish automatically.')
+            ? active?.workflow?.enabled ? t('mb_enabled', 'Final approval schedules eligible Instagram drafts at the future time shown.') : t('ml_review_only', 'Approvals do not publish automatically.')
             : t('mp_sandbox', 'Test only. Nothing will be published.')}
         </div>
         <div className={s.title}>
           <h1>{t('mp_reviews', 'Approvals')}</h1>
           <span>{data?.name}</span>
         </div>
+        {studio && <div className={s.picker}><WorkspacePicker review /></div>}
         {brand && brands && (
           <div className={s.picker}>
             <Pick
@@ -415,12 +425,28 @@ function DraftCard({
   const video = source.endsWith('.mp4');
   const poster = p.media[0].thumbnail;
   const time = formatDate(p.date);
+  const flow = p.workflow;
+  const [route, setRoute] = useState('CLIENT');
+  const first = flow?.stage === 'INTERNAL' || flow?.stage === 'CHANGES';
+  const internal = !!flow && first && (['CLIENT','OWNER'].includes(flow.rule) ||
+    (flow.rule === 'FLEX' && (!flow.flexible || route === 'CLIENT')));
+  const willSchedule = !!flow?.enabled && flow.canApprove && !internal && !flow.expired;
+  const stages: Record<string, string> = {
+    WAITING_CLIENT: t('mb_wait_client', 'Waiting for client approval via a private link'),
+    WAITING_OWNER: t('mb_wait_owner', 'Waiting for the final approver'),
+    HELD: t('mb_held_item', 'Approved · Scheduling paused'),
+    EXPIRED: t('mb_expired', 'Choose a new time and request approval again.'),
+    NEEDS_ATTENTION: t('mb_attention', 'Approved. Check the media, channel and date before scheduling.'),
+    VALIDATING: t('mb_validate', 'Approval recorded. Validating the time and files.'),
+    SCHEDULED: t('mb_slot', 'Scheduled for the reviewed time.'),
+  };
   const labels: Record<Kind, string> = {
     CHANGE_REQUEST: t('mp_request', 'Request changes'),
     COMMENT: t('mp_comment', 'Comment'),
     APPROVAL: simulate
       ? t('mp_confirm', 'Approve and simulate')
-      : t('mp_approve', 'Approve'),
+      : internal ? t('mb_next', 'Complete internal review') : willSchedule ? t('mb_final_action', 'Approve and schedule')
+        : flow ? t('mb_hold_short', 'Approve and keep as a draft') : t('mp_approve', 'Approve'),
     REVISE: t('mp_edit', 'Edit caption'),
   };
   const decision = p.simulatedFor
@@ -461,6 +487,9 @@ function DraftCard({
       version: p.version,
       sequence: p.sequence,
       edition: p.edition,
+      policyRevision: flow?.revision,
+      route: kind === 'APPROVAL' && flow?.flexible ? route : undefined,
+      confirmSchedule: kind === 'APPROVAL' && willSchedule,
     });
     const backup = savedInput.current;
     const restore = backup?.kind === kind && !!backup.value;
@@ -491,6 +520,9 @@ function DraftCard({
           kind: pending.kind,
           version: pending.version,
           sequence: pending.sequence,
+          route: pending.route,
+          policyRevision: pending.policyRevision,
+          confirmSchedule: pending.confirmSchedule,
           comment: note.trim(),
           simulate: pending.kind === 'APPROVAL' && simulate,
           position: pending.position,
@@ -506,10 +538,13 @@ function DraftCard({
         );
         return;
       }
+      const result = await res.json().catch(() => ({}));
       savedInput.current = null;
       dialog.current?.close();
       setPending(null);
       notify(
+        result.schedule === 'SCHEDULED' ? t('mb_slot', 'Scheduled for the reviewed time.') :
+        result.schedule === 'NEEDS_ATTENTION' ? t('mb_attention', 'Approved. Check the media, channel and date before scheduling.') :
         pending.kind === 'APPROVAL' && simulate
           ? t('mp_recorded', 'Simulation saved. The post is still a draft.')
           : t('mp_saved', 'Saved to review history.'),
@@ -529,7 +564,9 @@ function DraftCard({
   }
   const changed =
     pending &&
-    (pending.version !== p.version || pending.sequence !== p.sequence);
+    (pending.version !== p.version || pending.sequence !== p.sequence ||
+      pending.policyRevision !== flow?.revision ||
+      (pending.kind === 'APPROVAL' && (pending.confirmSchedule !== willSchedule || flow?.canApprove === false)));
   return (
     <article className={s.grid}>
       <section className={s.preview}>
@@ -653,6 +690,23 @@ function DraftCard({
         </div>
         <h2>{p.title}</h2>
         <p className={s.caption}>{p.caption}</p>
+        {flow && <>
+          {stages[flow.stage] && <p className={s.banner} role="status">{stages[flow.stage]}</p>}
+          {flow.clientRequired && (first || flow.stage.startsWith('WAITING_')) && (
+            <p className={s.banner}>
+              {['CLIENT','FLEX'].includes(flow.rule) && t('mb_client_assigned', 'A client request is already open. The client must approve via the private link.')}{' '}
+              {t('mb_resolve_access', 'A client approval link is still on file. In Brand management, check Client review and revoke any expired or outdated request before proceeding.')}</p>
+          )}
+          {first && !flow.canApprove && <p className={s.banner}>{t('mb_internal_only', 'Only the assigned reviewer can complete this step.')}</p>}
+          {flow.expired && (first || flow.stage.startsWith('WAITING_')) &&
+            <p className={s.banner}>{t('mb_outdated', 'The original time has passed or is too close. No scheduling.')}</p>}
+          {flow.flexible && flow.canApprove && <div className={s.picker}>
+            <Pick label={t('mb_who', 'Who gives final approval for this post?')} options={[
+              { id: 'CLIENT', name: t('mb_ask_client', 'Client approval via private link') },
+              { id: 'MANAGER', name: t('mb_ask_staff', 'Team approval for this post') },
+            ]} value={route} onChange={setRoute} />
+          </div>}
+        </>}
         {process.env.NEXT_PUBLIC_MALI_PRODUCTION !== 'true' && confirm && !p.canSimulate && !p.simulatedFor && (
           <p className={s.quiet}>
             {t(
@@ -671,7 +725,7 @@ function DraftCard({
           </button>
           <button
             className={s.primary}
-            disabled={failed || offline || !!p.simulatedFor}
+            disabled={failed || offline || !!p.simulatedFor || (flow && !flow.canApprove)}
             onClick={() => open('APPROVAL')}
           >
             <CheckmarkIcon size={17} />
@@ -769,7 +823,8 @@ function DraftCard({
               <p className={s.banner}>
                 <Mark name="shield" />
                 {process.env.NEXT_PUBLIC_MALI_PRODUCTION === 'true'
-                  ? t('ml_review_only', 'Approvals do not publish automatically.')
+                  ? internal ? t('mb_record', 'This completes the internal review. The final decision is still required.') : pending.confirmSchedule ? t('mb_enabled', 'Final approval schedules eligible Instagram drafts at the future time shown.') :
+                    t('ml_review_only', 'Approvals do not publish automatically.')
                   : t(
                   'mp_sim_note',
                   'Only your decision is saved. This will never send a post to Instagram.',

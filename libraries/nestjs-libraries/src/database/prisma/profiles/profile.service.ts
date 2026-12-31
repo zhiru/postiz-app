@@ -25,6 +25,10 @@ export class ProfileService {
     return this._profileRepository.getDefaultProfile(orgId);
   }
 
+  workspaces(userId: string, current: string) {
+    return this._profileRepository.workspaces(userId, current);
+  }
+
   async createProfile(
     orgId: string,
     data: { name: string; description?: string; avatarUrl?: string },

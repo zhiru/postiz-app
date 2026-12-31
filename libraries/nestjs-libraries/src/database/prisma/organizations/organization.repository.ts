@@ -387,7 +387,7 @@ export class OrganizationRepository {
     });
   }
 
-  async getOrgsByUserId(userId: string) {
+  async getOrgsByUserId(userId: string, tabProfile?: string) {
     return this._organization.model.organization.findMany({
       where: {
         deletedAt: null,
@@ -409,6 +409,16 @@ export class OrganizationRepository {
         createdAt: 'asc',
       },
       include: {
+        // Project at most the requested ID, never the other clients' profiles.
+        ...(tabProfile ? {
+          profiles: {
+            where: { id: tabProfile, deletedAt: null, OR: [
+              { organization: { users: { some: { userId, disabled: false, role: { in: ['ADMIN', 'SUPERADMIN'] } } } } },
+              { members: { some: { userId } } },
+            ] },
+            select: { id: true },
+          },
+        } : {}),
         users: {
           where: {
             userId,

@@ -2080,3 +2080,11 @@ The Connections screen has used `ms_prepare_new_connection` for its
 translations shipped with the button. The i18n baseline now includes that
 existing key so the guard can detect its removal. The API, routes, gates and
 animation lists are unchanged.
+
+## Client workspaces, source previews and approval rules
+
+The 84 new keys cover the per-tab organization picker, local analysis, Drive,
+review stages, explicit scheduling consent and held/expired outcomes. No key
+was removed. The new profile discovery request uses the existing SWR loader
+with a dynamic path. Its authenticated endpoint is GET /profiles/workspaces.
+The literal URL, page, billing gate and loop baselines are unchanged.

@@ -1,6 +1,7 @@
 'use client';
 import { useSearchParams } from 'next/navigation';
-import { useState } from 'react';
+import { BrandIntake } from './brand-intake';
+import { useRef, useState } from 'react';
 import { useT } from '@gitroom/react/translation/get.transation.service.client';
 import {
   BookOpenText,
@@ -28,6 +29,7 @@ import {
 } from './common';
 
 type Brand = {
+  driveClientId?: string | null;
   persona: {
     [key: string]: unknown;
     preferredCtas?: string[];
@@ -65,8 +67,9 @@ async function readText(file: File) {
   ).postQueenReadPdf!(file);
 }
 export function Persona() {
+  const form = useRef<HTMLFormElement>(null);
   const t = useT(),
-    { manager, edit, run, notice } = usePanel();
+    { manager, edit, run, notice, home } = usePanel();
   const brand = useData<Brand>('brand'),
     [reading, read] = useState(false),
     [result, answer] = useState<Answer>();
@@ -103,8 +106,11 @@ export function Persona() {
   ];
   return (
     <>
+      {manager && <BrandIntake key={home.profile.id} fields={fields} form={form}
+        client={brand.data.driveClientId} documents={documents} readText={readText} />}
       <Box title={t('ms_brand_voice', 'Brand voice')} icon={AudioLines}>
         <form
+          ref={form}
           key={persona?.updatedAt || 'blank'}
           className={s.form}
           onSubmit={async (e) => {

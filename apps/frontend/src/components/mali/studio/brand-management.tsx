@@ -1,7 +1,5 @@
 'use client';
 import { Fragment } from 'react';
-import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useT } from '@gitroom/react/translation/get.transation.service.client';
 import {
   Link2,
@@ -28,8 +26,7 @@ import { Instagram, Comments, Publications } from './social';
 import { Report, Health } from './report';
 
 function Tools({ area }: { area: string }) {
-  const t = useT(),
-    router = useRouter();
+  const t = useT();
   const { home, manager, refresh, notice } = usePanel();
   const groups = [
     {
@@ -139,7 +136,7 @@ function Tools({ area }: { area: string }) {
             <ShieldCheck />
             <p>
               {process.env.NEXT_PUBLIC_MALI_PRODUCTION === 'true'
-                ? t('ml_review_only', 'Approvals do not publish automatically.')
+                ? home.automaticReviews ? t('mb_summary', 'Check the approval rule for the active brand.') : t('ml_review_only', 'Approvals do not publish automatically.')
                 : t(
                 'ms_test_mode_no_public_posts_or_external_messages',
                 'Test mode. No public posts or external messages.',
@@ -153,15 +150,14 @@ function Tools({ area }: { area: string }) {
               <Fragment key={g.title}>
                 <h3>{g.title}</h3>
                 {g.list.map(({ id, label, icon: Icon }) => (
-                  <Link
+                  <a
                     key={id}
                     href={'/marca/' + id}
-                    prefetch={false}
                     aria-current={id === current.id ? 'page' : undefined}
                   >
                     <Icon aria-hidden="true" />
                     {label}
-                  </Link>
+                  </a>
                 ))}
               </Fragment>
             ))}
@@ -172,7 +168,7 @@ function Tools({ area }: { area: string }) {
                 label={t('ms_brand_tools', 'Brand tools')}
                 options={tools.map((v) => ({ id: v.id, name: v.label }))}
                 value={current.id}
-                onChange={(id) => router.push('/marca/' + id)}
+                onChange={(id) => location.assign('/marca/' + id)}
               />
             </div>
             <div className={s.between}>

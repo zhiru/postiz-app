@@ -1,0 +1,68 @@
+# No public listener or provider credentials. Pre-stage verified read-only
+# binaries and model. Both socket participants run as the same non-root UID.
+services:
+  backend:
+    environment:
+      MALI_APPROVAL_AUTOSCHEDULE: "false"
+    volumes:
+      - type: bind
+        source: ./private/brand-ai
+        target: /run/brand-ai
+        read_only: true
+        bind: { create_host_path: false }
+  brand-model:
+    container_name: ${COMPOSE_PROJECT_NAME}-brand-model
+    labels:
+      mali.session: ${COMPOSE_PROJECT_NAME}
+      mali.task: brand-model
+    image: node@sha256:925de64a85319052d6971ae81ef2417da956e8a3a2c4a0fac732327970f017f5
+    user: "1000:1000"
+    network_mode: none
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    pids_limit: 96
+    mem_limit: 4g
+    memswap_limit: 4g
+    cpus: 4
+    logging: { driver: "none" }
+    ulimits:
+      core: { soft: 0, hard: 0 }
+    environment:
+      LD_LIBRARY_PATH: /model
+      OMP_NUM_THREADS: "4"
+      HOME: /tmp
+    tmpfs:
+      - /tmp:size=32m,nosuid,nodev,noexec,uid=1000,gid=1000,mode=0700
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - >-
+        umask 077; exec /model/llama-server
+        --host /run/brand-ai/mali-model.sock --offline --no-webui
+        --log-disable --no-slots --no-cache-prompt --reasoning off
+        --parallel 1 -t 4 -tb 4 -c 8192 --cache-ram 0 --no-context-shift
+        --no-warmup --timeout 85 -m /model/modelo.gguf
+    volumes:
+      - type: bind
+        source: ./release/brand-model
+        target: /model
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./private/brand-ai
+        target: /run/brand-ai
+        bind: { create_host_path: false }
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          require('node:http').get({socketPath:'/run/brand-ai/mali-model.sock',path:'/health'},
+          r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))
+      interval: 45s
+      timeout: 5s
+      start_period: 40s
+      retries: 3

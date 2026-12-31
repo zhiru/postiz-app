@@ -7,6 +7,7 @@ import { StudioRefusal } from './studio.scope';
 type Action =
   | 'search'
   | 'extract'
+  | 'brandPage'
   | 'image'
   | 'video'
   | 'status'

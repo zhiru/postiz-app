@@ -62,6 +62,7 @@ export const clientInput = z
       email,
       kind: z.enum(['COMMENT', 'APPROVAL', 'CHANGE_REQUEST']),
       note: text(),
+      confirmSchedule: z.boolean().optional(),
       mediaIndex: z.number().int().min(0).max(19).optional(),
       position: z.number().int().min(0).max(43200).optional(),
       sequence: z.number().int().nonnegative().optional(),
@@ -71,6 +72,18 @@ export const clientInput = z
 export type ClientInput = z.infer<typeof clientInput>;
 
 export const brandInput = z.discriminatedUnion('action', [
+  z.strictObject({
+    action: z.literal('review-policy'), profileId: id, revision: z.uuid().nullable(),
+    rule: z.enum(['MANUAL','MANAGER','OWNER','CLIENT','FLEX']),
+    reviewerId: id.nullable(), finalId: id.nullable(),
+  }),
+  z.strictObject({ action: z.literal('preview-page'), profileId: id, url: required(2048) }),
+  z.strictObject({
+    action: z.literal('analyze-brand'), profileId: id,
+    documents: z.array(z.uuid()).max(6),
+    sources: z.array(z.strictObject({ name: required(160), content: required(16000) })).max(6),
+    posts: z.boolean(),
+  }),
   z.strictObject({
     action: z.literal('add'),
     filename: required(160),

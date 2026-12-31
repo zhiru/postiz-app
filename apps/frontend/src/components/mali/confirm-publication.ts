@@ -120,6 +120,11 @@ export async function confirmStudioPublication({
     return;
   }
 
+  if (options.requiresReview && !postId) {
+    warn(t('mb_save_before', 'Save this as a draft and request approval for this brand first.'));
+    return;
+  }
+
   const format =
     slide.image.length > 1
       ? t('ml_ig_carousel', 'Carousel · {count} items').replace(

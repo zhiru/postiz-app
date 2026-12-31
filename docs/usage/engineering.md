@@ -27,3 +27,11 @@ Os testes de transporte usam respostas simuladas. Uma conexão real exige uma le
 Se mudar código compartilhado, compile API e worker com `pnpm --dir apps/backend run build` e `pnpm --dir apps/orchestrator run build`. Para a interface, confira as variáveis de [build-web](../../ops/mali-pilot/build-web) e o ambiente de destino. A configuração do piloto e a de produção geram comportamentos diferentes.
 
 Uma mudança intencional de rotas, traduções ou controles exige revisar a diferença antes de atualizar a referência e explicá-la no [registro visual](../ui-migration-log.md). A comparação automatizada não comprova a tela no celular.
+
+## Ensaio de organizações e aprovações
+
+> Revisão em 2026-12-31T21:27:42Z
+
+Use apenas um contêiner sem rede e um PostgreSQL descartável dedicado por socket em `/run/mali-qa`. Verifique o banco `mali_test_disposable`, usuário `mali_qa` e a ausência de volumes de produção. Forneça a URL de teste pelo ambiente privado. Execute `pnpm exec prisma generate` e `NODE_ENV=test node --import tsx ops/mali-pilot/verify-brand-split.cjs`. O [ensaio](../../ops/mali-pilot/verify-brand-split.cjs) cria um esquema independente por execução, inclui os três grupos fictícios e valida a migração de ida e volta. Descarte a instância com o laboratório da tarefa.
+
+O ensaio usa Prisma e transações reais. As mídias, a identificação do canal e a validação externa são fictícias. O teste positivo de reserva termina em reversão e não inicia processos de entrega. Confira ainda `pnpm run test`, os testes dos serviços auxiliares e `bash scripts/ui-migration-check.sh`. O [procedimento de transição](../operations/RUNBOOK-transition.md) detalha como verificar as credenciais sem registrá-las.

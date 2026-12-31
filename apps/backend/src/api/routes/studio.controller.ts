@@ -38,6 +38,7 @@ import { StudioRepostService } from '@gitroom/nestjs-libraries/database/prisma/s
 import { StudioStatusService } from '@gitroom/nestjs-libraries/database/prisma/studio/studio-status.service';
 import { StudioReportService } from '@gitroom/nestjs-libraries/database/prisma/studio/studio-report.service';
 import { StudioSocialService } from '@gitroom/nestjs-libraries/database/prisma/studio/studio-social.service';
+import { automaticReviews } from '@gitroom/nestjs-libraries/database/prisma/posts/brand-review';
 import { StudioBrandService } from '@gitroom/nestjs-libraries/database/prisma/studio/studio-brand.service';
 import { KnowledgeRepository } from '@gitroom/nestjs-libraries/database/prisma/knowledge/knowledge.repository';
 import { AiCredentialRepository } from '@gitroom/nestjs-libraries/ai/ai-credential.repository';
@@ -145,6 +146,7 @@ export class StudioController {
       channels,
       role: s.role,
       canReconnect: this.social.canReconnect(s),
+      automaticReviews: automaticReviews(),
     };
   }
   @Get('/connection/:id')
@@ -293,10 +295,12 @@ export class StudioGuestController {
   constructor(
     private reviews: ReviewLinksService,
     private invites: StudioControlService,
+    private instagram: StudioInstagramService,
+    private posts: PostsService,
   ) {}
   @Post('revisao')
-  review(@Body(validateStudio(clientInput)) b: ClientInput) {
-    return this.reviews.guest(b);
+  async review(@Body(validateStudio(clientInput)) b: ClientInput) {
+    return this.instagram.afterReview(await this.reviews.guest(b), this.posts);
   }
   @Post('convite')
   accept(@Body(validateStudio(clientInput)) b: ClientInput) {

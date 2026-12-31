@@ -199,7 +199,7 @@ async function openReview(code) {
   el("code").value = "";
   show("access", false);
   show("content", true);
-  show("refresh", false);
+  show("refresh", !!data.waiting);
   set("subject", data.title || data.channel);
   set("expiry", "Acesso até " + date(data.expiresAt) + " · Brasília");
   show("preview", !invite && data.media.length > 0);
@@ -237,8 +237,12 @@ async function openReview(code) {
       ].join(" · "),
     );
     set("caption", data.caption);
+    set("consent", data.waiting ? "Aguardando a revisão interna. Atualize este link depois da revisão."
+      : data.automatic ? "A aprovação final solicita o agendamento no horário indicado acima."
+      : "A equipe verá sua decisão. A aprovação mantém a peça em rascunho.");
     if (data.media.length) asset();
-    if (!data.approve && !data.comment)
+    if (data.waiting) set("message", "Aguardando a revisão interna.");
+    else if (!data.approve && !data.comment)
       set("message", "Este link permite apenas visualizar a publicação.");
     historyList();
   }
@@ -281,7 +285,8 @@ el("respond").onsubmit = (e) => {
     !window.confirm(
       "Aprovar a versão " +
         data.edition +
-        "? A equipe receberá sua decisão. Nada será publicado.",
+        (data.automatic ? " e agendar para " + date(data.date) + " (Brasília)?" :
+          "? A equipe receberá sua decisão. Nada será publicado."),
     )
   )
     return;
@@ -293,19 +298,33 @@ el("respond").onsubmit = (e) => {
       note,
       kind,
       sequence: data.sequence,
+      confirmSchedule: kind === "APPROVAL" && !!data.automatic,
       position,
       mediaIndex: position === undefined ? undefined : index,
     });
     data.sequence = result.sequence;
     el("note").value = "";
+    if (result.schedule === "SCHEDULED") {
+      show("respond", false);
+      show("refresh", false);
+      set("consent", "");
+      message("Aprovação registrada. Publicação agendada.");
+      return;
+    }
     const state = await api({ action: "open" }).catch(() => null);
+    show("refresh", !state || !!state.waiting);
+    if (!state) show("respond", false);
     if (state && data) {
       data = state;
+      show("approve", !!data.approve);
+      show("change", !!data.approve);
+      show("respond", !!data.approve || !!data.comment);
       historyList();
     }
     message(
       kind === "APPROVAL"
-        ? "Aprovação registrada. Nenhuma publicação foi agendada."
+        ? result.schedule === "NEEDS_ATTENTION" ? "Aprovação registrada. A equipe precisa conferir o agendamento."
+          : "Aprovação registrada. Nenhuma publicação foi agendada."
         : kind === "COMMENT"
           ? "Comentário registrado."
           : "Pedido de ajustes registrado.",

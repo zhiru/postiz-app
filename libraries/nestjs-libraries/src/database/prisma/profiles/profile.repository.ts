@@ -33,6 +33,29 @@ export class ProfileRepository {
     private _tx: PrismaTransaction
   ) {}
 
+  async workspaces(userId: string, current: string) {
+    const rows = await this._profile.model.profile.findMany({
+      where: {
+        deletedAt: null,
+        organization: { deletedAt: null, users: { some: { userId, disabled: false } } },
+        OR: [
+          { organization: { users: { some: { userId, disabled: false, role: { in: ['ADMIN', 'SUPERADMIN'] } } } } },
+          { members: { some: { userId } } },
+        ],
+      },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }, { id: 'asc' }],
+      select: { id: true, organization: { select: { id: true, name: true } } },
+    });
+    const result = new Map<string, { id: string; name: string; active: boolean }>();
+    for (const { id, organization } of rows) {
+      // The option value is the first accessible profile, not a bearer grant.
+      if (!result.has(organization.id)) result.set(organization.id, {
+        id, name: organization.name, active: organization.id === current,
+      });
+    }
+    return Array.from(result.values());
+  }
+
   getProfilesByOrgId(orgId: string) {
     return this._profile.model.profile.findMany({
       where: { organizationId: orgId, deletedAt: null },

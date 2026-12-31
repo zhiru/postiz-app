@@ -8,6 +8,8 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { WorkspacePicker } from '../mali/workspace-picker';
+import { useVariables } from '@gitroom/react/helpers/variable.context';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import useSWR from 'swr';
 import { useUser } from '@gitroom/frontend/components/layout/user.context';
@@ -121,9 +123,11 @@ export const OrganizationSelector: FC<{
    */
   variant?: 'icon' | 'rail';
   collapsed?: boolean;
-}> = ({ asOpenSelect, variant = 'icon', collapsed }) => {
+  onExpand?: () => void;
+}> = ({ asOpenSelect, variant = 'icon', collapsed, onExpand }) => {
   const fetch = useFetch();
   const user = useUser();
+  const { maliCompatibility } = useVariables();
   const t = useT();
   const toast = useToaster();
   const [open, setOpen] = useState(false);
@@ -135,7 +139,7 @@ export const OrganizationSelector: FC<{
   const load = useCallback(async () => {
     return await (await fetch('/user/organizations')).json();
   }, []);
-  const { isLoading, data } = useSWR('organizations', load, {
+  const { isLoading, data } = useSWR(maliCompatibility ? null : 'organizations', load, {
     revalidateIfStale: false,
     revalidateOnFocus: false,
     refreshWhenOffline: false,
@@ -208,6 +212,11 @@ export const OrganizationSelector: FC<{
   // Rail: always interactive switcher chrome (even with one org — menu lists
   // the only membership; a second org only appears via Teams invite).
   // Icon / billing: keep multi-org-only visibility.
+  if (maliCompatibility) {
+    if (!collapsed || !onExpand) return <WorkspacePicker />;
+    const label = t('mb_workspace', 'Client organization');
+    return <RailOrgChrome name={label} collapsed open={false} buttonRef={referenceRef} onClick={onExpand} ariaLabel={label} />;
+  }
   if (variant === 'rail') {
     if (isLoading) {
       return (

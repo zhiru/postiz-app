@@ -284,8 +284,8 @@ export class OrganizationService {
     return this._organizationRepository.getUserOrg(id);
   }
 
-  getOrgsByUserId(userId: string) {
-    return this._organizationRepository.getOrgsByUserId(userId);
+  getOrgsByUserId(userId: string, tabProfile?: string) {
+    return this._organizationRepository.getOrgsByUserId(userId, tabProfile);
   }
 
   updateApiKey(orgId: string) {

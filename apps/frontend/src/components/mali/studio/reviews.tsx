@@ -26,8 +26,10 @@ import {
   plain,
   type Shared,
 } from './common';
+import { ApprovalSettings } from './approval-settings';
 import { Pick } from './pick';
 type Draft = {
+  workflow?: { rule: string; stage: string };
   version: string;
   id: string;
   title: string | null;
@@ -67,6 +69,10 @@ const describe = (p: Draft) =>
     when(p.date),
   ].join(' · ');
 export function Reviews() {
+  return <><ApprovalSettings /><ReviewList /></>;
+}
+
+function ReviewList() {
   const t = useT(),
     url = useSearchParams(),
     data = useData<Draft[]>('reviews');
@@ -233,8 +239,9 @@ function Preview({ draft }: { draft: Draft }) {
 function Review({ post }: { post: Draft }) {
   const t = useT(),
     { run } = usePanel();
+  const feedbackOnly = !!post.workflow && !['CLIENT', 'FLEX'].includes(post.workflow.rule);
   const [comment, comments] = useState(true),
-    [approve, approvals] = useState(true),
+    [approve, approvals] = useState(!feedbackOnly),
     [days, expire] = useState('7'),
     [issued, show] = useState<Shared & { version: string }>();
   const ticket =
@@ -262,7 +269,7 @@ function Review({ post }: { post: Draft }) {
           icon={Link2}
         >
           <p>
-            {t(
+            {feedbackOnly ? t('mb_feedback_only', 'Final approval is internal. This link allows feedback only.') : post.workflow ? t('mb_share_note', 'Editing the post invalidates the private link. The client can approve only after internal review.') : t(
               'ms_editing_the_post_invalidates_the_link_approving_records_a_',
               'Editing the post invalidates the link. Approving records a decision only.',
             )}
@@ -277,7 +284,7 @@ function Review({ post }: { post: Draft }) {
                 postId: post.id,
                 days: Number(days),
                 comment,
-                approve,
+                approve: !feedbackOnly && approve,
               });
               if (item) show({ ...item, version: post.version });
             }}
@@ -304,7 +311,8 @@ function Review({ post }: { post: Draft }) {
             <label>
               <input
                 type="checkbox"
-                checked={approve}
+                disabled={feedbackOnly}
+                checked={!feedbackOnly && approve}
                 onChange={(e) => approvals(e.target.checked)}
               />
               {t(
@@ -312,7 +320,7 @@ function Review({ post }: { post: Draft }) {
                 'Allow approval and change requests',
               )}
             </label>
-            {!comment && !approve && <p>{t('ms_view_only', 'View only')}</p>}
+            {!comment && (feedbackOnly || !approve) && <p>{t('ms_view_only', 'View only')}</p>}
             <Button
               icon={Link2}
               tone="primary"
@@ -392,7 +400,7 @@ function Review({ post }: { post: Draft }) {
                   {t('ms_last_access', 'Last access')} {when(link.lastUsedAt)}
                 </small>
               </div>
-              {link.status === 'active' && (
+              {(link.status === 'active' || (link.allowApprove && link.status !== 'revoked')) && (
                 <Button
                   icon={Unlink}
                   tone="danger"

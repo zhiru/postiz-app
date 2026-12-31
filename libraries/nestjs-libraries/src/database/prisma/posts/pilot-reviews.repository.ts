@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { advanceReview, type ApprovalInput } from './brand-review';
 import { isUUID } from 'class-validator';
 import { Prisma } from '@gitroom/nestjs-libraries/database/prisma/generated/client';
 import { PrismaRepository, PrismaTransaction } from '../prisma.service';
@@ -155,7 +156,11 @@ export const reviewFields = (organizationId: string) =>
     integrationId: true,
     publishDate: true,
     updatedAt: true,
-    integration: { select: { profile: true, name: true } },
+    brandReviewPlan: true,
+    integration: { select: {
+      profile: true, name: true, providerIdentifier: true,
+      clientProfile: { select: { id: true, organizationId: true, brandReviewPolicy: true } },
+    } },
     comments: {
       where: { organizationId, deletedAt: null, reviewSequence: { not: null } },
       select: {
@@ -232,6 +237,7 @@ export class PilotReviewsRepository {
       post: InternalDraft | null,
       media?: ReviewMedia,
     ) => Promise<ReviewWrite | null>,
+    approval?: ApprovalInput,
   ) {
     return this.session.model.$transaction(
       async (tx) => {
@@ -248,7 +254,16 @@ export class PilotReviewsRepository {
         );
         const change = await prepare(post, media);
         if (!change || !post) return { saved: true, alreadyRecorded: true };
+        const sequence = (post.comments[0]?.reviewSequence ?? 0) + 1;
+        const transition = await advanceReview(tx, { organizationId, profileId }, post, {
+          ...approval, userId, sequence, kind: change.caption !== undefined ? 'REVISE' : change.kind,
+          hasClientLink: post.reviewLinks.length > 0,
+        });
         const { caption, ...comment } = change;
+        if (transition?.internal) {
+          comment.kind = 'COMMENT';
+          comment.content = transition.internal + (comment.content ? ' ' + comment.content : '');
+        }
         if (caption !== undefined) {
           await tx.post.update({
             where: { ...where, updatedAt: post.updatedAt },
@@ -262,11 +277,11 @@ export class PilotReviewsRepository {
             postId,
             userId,
             ...comment,
-            reviewSequence: (post.comments[0]?.reviewSequence ?? 0) + 1,
+            reviewSequence: sequence,
           },
           select: { id: true },
         });
-        return { saved: true, alreadyRecorded: false };
+        return { saved: true, alreadyRecorded: false, ...transition?.receipt };
       },
       { isolationLevel: 'Serializable' },
     );

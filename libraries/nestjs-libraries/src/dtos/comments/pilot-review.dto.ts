@@ -29,6 +29,19 @@ export class PilotReviewDto {
   comment?: string;
 
   @IsOptional()
+  @IsIn(['CLIENT', 'MANAGER'])
+  route?: 'CLIENT' | 'MANAGER';
+
+  @IsOptional()
+  @IsString()
+  @Length(36, 36)
+  policyRevision?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  confirmSchedule?: boolean;
+
+  @IsOptional()
   @IsBoolean()
   simulate?: boolean;
 

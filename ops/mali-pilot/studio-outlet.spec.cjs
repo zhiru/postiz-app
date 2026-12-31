@@ -275,3 +275,45 @@ test('video uses the configured provider, verifies task ownership and refuses pr
     assert.equal(init.headers.authorization, 'Bearer ' + auth);
   }
 });
+
+test('brand pages read inert public text without cookies, cloud keys or unchecked redirects', async t => {
+  const visited = [];
+  const request = await fixture(t, web({
+    models, paid: false,
+    safe: async raw => new URL(raw).hostname === 'site.invalid',
+    call: async (raw, init) => {
+      visited.push(raw);
+      assert.equal(init.method, 'GET');
+      assert.equal(init.credentials, 'omit');
+      assert.equal(init.redirect, 'manual');
+      assert.deepEqual(Object.keys(init.headers), ['accept']);
+      const path = new URL(raw).pathname;
+      if (path === '/bad') return Response.redirect('https://127.0.0.1/other');
+      if (path === '/start') return Response.redirect('https://site.invalid/ok');
+      if (path === '/private') return new Response('secret', {status:403});
+      if (path === '/huge') return new Response('a'.repeat(2 * 1024 * 1024 + 1));
+      if (path === '/file') return new Response('a'.repeat(50), {headers:{'content-type':'image/png'}});
+      return new Response('<title>Sample</title><p>Test studio builds houses.</p><script>unsafe</script><div hidden>hidden</div><style>.fail{}</style><input value="sensitive">', {
+        headers:{'content-type':'text/html; charset=utf-8'},
+      });
+    },
+  }));
+  for (const url of ['http://site.invalid','https://login:pass@site.invalid/ok',
+    'https://site.invalid:8443/ok','https://site.invalid/ok?token=hidden','https://localhost/',
+    'https://[::1]/','https://169.254.169.254/','https://site.invalid/ok#token']) {
+    assert.equal((await request('brandPage',{url})).status,502);
+  }
+  assert.equal((await request('brandPage',{url:'https://site.invalid/ok'},'fake-credential')).status,502);
+  assert.equal(visited.length,0);
+  for (const name of ['bad','private','huge','file']) {
+    assert.equal((await request('brandPage',{url:'https://site.invalid/'+name})).status,502);
+  }
+  const response = await request('brandPage',{url:'https://site.invalid/start'});
+  assert.equal(response.status,200);
+  const data = await response.json();
+  assert.match(data.content,/Test studio builds houses/);
+  assert.doesNotMatch(data.content,/unsafe|hidden|sensitive|fail/);
+  assert.equal(data.name,'site.invalid');
+  assert.equal(visited.length,6);
+  assert.ok(visited.every(url=>url.startsWith('https://site.invalid/')));
+});

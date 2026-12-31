@@ -5,6 +5,7 @@ import { MenuItem } from '../new-layout/menu-item';
 import { Skeleton } from '@gitroom/react/ui/skeleton';
 import nav from './brand-switcher.module.css';
 import { PanelsTopLeft, UsersRound, Workflow, MessagesSquare, Layers3, RefreshCw, SquareCheckBig, ShieldCheck, ChevronsUpDown, Camera } from 'lucide-react';
+import { tabHeaders } from './workspace-picker';
 import { Pick } from './studio/pick';
 import { FormEvent, ReactNode, useEffect, useRef, useState } from 'react';
 import useSWR from 'swr';
@@ -66,7 +67,7 @@ function useProfiles() {
   const user = useUser();
   const { maliCompatibility } = useVariables();
   return useSWR(maliCompatibility && user?.orgId ? ['/profiles', user.orgId] as const : null,
-    async ([path]) => maliResponse<MaliProfile[]>(await fetch(path)), { shouldRetryOnError: false });
+    async ([path]) => maliResponse<MaliProfile[]>(await fetch(path, tabHeaders())), { shouldRetryOnError: false });
 }
 
 function useActiveProfile() {
@@ -297,6 +298,7 @@ export function MaliProfiles() {
     const form = new FormData(event.currentTarget);
     await run(async () => {
       await maliResponse(await fetch(editing ? '/profiles/' + editing.id : '/profiles', {
+        ...tabHeaders(),
         method: editing ? 'PUT' : 'POST',
         body: JSON.stringify({ name: String(form.get('name')).trim(), description: String(form.get('description')).trim() }),
       }));

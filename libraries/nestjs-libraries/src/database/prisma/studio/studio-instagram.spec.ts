@@ -123,7 +123,9 @@ test('queue binds the current brand, compares normalized duplicate submissions a
         { id: 'link', allowApprove: true, studioVersion: 'active' },
       ],
     };
+    let policy: { rule: string } | null = null;
     const tx = {
+      brandReviewPolicy: { findUnique: async () => policy },
       profileMember: { findFirst: async () => ({ role: 'OWNER' }) },
       userOrganization: { findFirst: async () => ({ role: 'ADMIN' }) },
       integration: { findFirst: async () => ({ profile: channel.handle }) },
@@ -181,6 +183,12 @@ test('queue binds the current brand, compares normalized duplicate submissions a
       ),
       { status: 400 },
     );
+    for (const rule of ['CLIENT', 'OWNER', 'MANAGER', 'FLEX']) {
+      policy = { rule };
+      await assert.rejects(api.schedule(actor, request(), validate), { status: 409 });
+      assert.equal(saved.length, 0);
+    }
+    policy = null;
     const result = await api.schedule(actor, request(), validate);
     assert.equal(result.state, 'QUEUE');
     assert.match(saved[0].publishClaim, /^ig1:pending:/);

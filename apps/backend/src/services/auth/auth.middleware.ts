@@ -233,9 +233,17 @@ export class AuthMiddleware implements NestMiddleware {
       }
 
       delete user.password;
+      // A workspace is selected by the active tab's authorized profile. Never
+      // accept an organization from the body or alter the other tabs' cookies.
+      const tabProfile = process.env.MALI_COMPATIBILITY_PORT === 'true' &&
+        typeof req.headers.showprofile === 'string' && /^[a-z0-9_-]{1,90}$/i.test(req.headers.showprofile)
+        ? req.headers.showprofile : undefined;
       const organization = (
-        await this._organizationService.getOrgsByUserId(user.id)
+        await this._organizationService.getOrgsByUserId(user.id, tabProfile)
       ).filter((f) => !f.users[0].disabled);
+      const tabOrg = tabProfile && organization.find((o) =>
+        o.profiles?.some((profile) => profile.id === tabProfile)
+      );
       const selectedOrg = orgHeader
         ? organization.find((org) => org.id === orgHeader)
         : undefined;
@@ -245,8 +253,16 @@ export class AuthMiddleware implements NestMiddleware {
         return;
       }
 
+      const discovery = req.method === 'GET' && /^\/(?:api\/)?(?:user|profiles(?:\/workspaces)?)\/?$/.test(req.originalUrl?.split('?')[0] || '');
+      // Never let a revoked tab fall through to a write in the default organization.
+      if ((selectedOrg && tabOrg && tabOrg.id !== selectedOrg.id) ||
+          (process.env.MALI_COMPATIBILITY_PORT === 'true' && req.headers.showprofile && !tabOrg && !discovery)) {
+        res.status(403).json({ message: 'Selecione uma marca autorizada.' });
+        return;
+      }
       const setOrg =
         selectedOrg ||
+        tabOrg ||
         organization.find((org) => org.subscription) ||
         organization[0];
 

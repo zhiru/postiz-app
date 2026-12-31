@@ -53,6 +53,7 @@ export const customFetch = (
 
     const profile =
       /^\/(studio|flows|automations|integrations|posts|media|analytics|sets|signatures|webhooks|autopost|notifications)(?:\/|\?|$)/.test(url)
+      || /^\/(?:profiles\/|settings(?:\/|$)|billing(?:\/|$)|approved-apps(?:\/|$)|oauth-app(?:\/|$)|third-party(?:\/|$))/.test(url)
       ? selectedProfile()
       : undefined;
     const fetchRequest = await fetch(params.baseUrl + url, {

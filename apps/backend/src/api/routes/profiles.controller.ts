@@ -34,6 +34,11 @@ export class ProfilesController {
     private _profileService: ProfileService
   ) {}
 
+  @Get('/workspaces')
+  workspaces(@GetOrgFromRequest() org: Organization, @GetUserFromRequest() user: User) {
+    return this._profileService.workspaces(user.id, org.id);
+  }
+
   @Get('/')
   async getProfiles(
     @GetOrgFromRequest() org: Organization,

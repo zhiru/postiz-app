@@ -8,7 +8,9 @@ import { ProfileService } from '../profiles/profile.service';
 import { UpdateProfilePersonaDto } from '../../../dtos/settings/update.profile-persona.dto';
 import { KnowledgeRepository } from '../knowledge/knowledge.repository';
 import { renderPersonaPrompt } from '../../../chat/helpers/persona.prompt';
-import { BrandScope, StudioRepository } from './studio.repository';
+import { analyzeBrand, previewPage } from './brand-analysis';
+import { readPolicy, setPolicy } from '../posts/brand-review';
+import { ActorScope, BrandScope, StudioRepository } from './studio.repository';
 
 export const normalize = (s: string) =>
   s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -52,13 +54,15 @@ export class StudioBrandService {
     private docs: KnowledgeRepository,
     private store: StudioRepository,
   ) {}
-  async read(s: BrandScope) {
+  async read(s: ActorScope) {
     const [persona, documents] = await Promise.all([
       this.profiles.getPersona(s.organizationId, s.profileId),
       this.docs.listByProfile(s.profileId),
     ]);
     return {
       persona,
+      approval: await readPolicy(this.store, s),
+      driveClientId: process.env.PILOT_GOOGLE_CLIENT_ID || null,
       documents: documents.map(
         ({
           id,
@@ -84,7 +88,15 @@ export class StudioBrandService {
     await this.profiles.upsertPersona(s.organizationId, s.profileId, b);
     return { saved: true };
   }
-  async run(s: BrandScope, b: BrandInput) {
+  async run(s: ActorScope, b: BrandInput) {
+    if (b.action === 'review-policy') return setPolicy(this.store, s, b);
+    if (b.action === 'analyze-brand' || b.action === 'preview-page') {
+      if (b.profileId !== s.profileId) throw new NotFoundException('Perfil indisponível.');
+      await this.store.liveBrand(s);
+      return b.action === 'preview-page'
+        ? previewPage(b.url)
+        : analyzeBrand(this.store, s, b);
+    }
     if (b.action === 'clear') {
       await this.profiles.deletePersona(s.organizationId, s.profileId);
       return { removed: true };

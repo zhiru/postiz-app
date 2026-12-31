@@ -40,6 +40,7 @@ export type Channel = {
   postsSyncLastError: string | null;
 };
 export type Home = {
+  automaticReviews?: boolean;
   canReconnect?: boolean;
   profile: { id: string; name: string };
   channels: Channel[];
@@ -204,7 +205,7 @@ export function Actions({
       const data = await response.json();
       if (success) notice(success);
       if (
-        !['search', 'check-key', 'models', 'inspect-account'].includes(
+        !['search', 'check-key', 'models', 'inspect-account', 'preview-page', 'analyze-brand'].includes(
           (body as { action?: string }).action || '',
         )
       )

@@ -5,7 +5,9 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { createHash } from 'node:crypto';
+import { version, edition, sameEdition } from './review-version';
+export { version, binding, sameEdition } from './review-version';
+import { reviewStatus, policyFor } from './brand-review';
 import { ProfileRole } from '@gitroom/nestjs-libraries/database/prisma/generated/client';
 import { PilotReviewDto } from '@gitroom/nestjs-libraries/dtos/comments/pilot-review.dto';
 import {
@@ -20,35 +22,6 @@ import { localFile, retainAvailableFiles } from '../review-links/review-media';
 
 const canConfirm = (role: ProfileRole) =>
   role === 'OWNER' || role === 'MANAGER';
-const edition = (p: PilotDraft) => p.comments[0]?.reviewEdition ?? 1;
-
-export function version(p: PilotDraft, rev = edition(p)) {
-  return createHash('sha256')
-    .update(
-      JSON.stringify([
-        p.id,
-        rev,
-        p.group,
-        p.integrationId,
-        p.integration.profile,
-        p.title,
-        p.content,
-        p.image,
-        p.publishDate,
-        p.settings,
-      ]),
-    )
-    .digest('hex');
-}
-
-// Reverting an edit should not reactivate an invitation to an older save.
-export function binding(p: PilotDraft) {
-  return createHash('sha256').update(version(p) + '|' + p.updatedAt.toISOString()).digest('hex');
-}
-export function sameEdition(p:PilotDraft,c:PilotDraft['comments'][number],current=version(p)) {
-  return c.reviewVersion===current && (!c.reviewLinkId || c.reviewLink?.studioVersion===binding(p));
-}
-
 async function filterAvailableMedia(catalog: ReviewMedia | undefined) {
   if (!catalog) return;
   const paths = new Set(catalog.keys());
@@ -119,9 +92,10 @@ function media(p: PilotDraft, profileId: string, catalog?: ReviewMedia) {
   });
 }
 
-function preview(p: InternalDraft, profileId: string, catalog?: ReviewMedia) {
+function preview(p: InternalDraft, profileId: string, catalog?: ReviewMedia, userId?: string) {
+  const workflow = reviewStatus(p, userId, !!p.reviewLinks.length);
   const current = version(p);
-  const choice = p.comments.find(
+  const choice = !workflow && p.brandReviewPlan ? undefined : p.comments.find(
     (c) => sameEdition(p, c, current) && c.kind !== 'COMMENT',
   );
   const awaitingClient =
@@ -142,7 +116,8 @@ function preview(p: InternalDraft, profileId: string, catalog?: ReviewMedia) {
     version: current,
     edition: edition(p),
     sequence: p.comments[0]?.reviewSequence ?? 0,
-    decision: awaitingClient ? 'PENDING' : choice?.kind || 'PENDING',
+    workflow,
+    decision: workflow ? workflow.decision : awaitingClient ? 'PENDING' : choice?.kind || 'PENDING',
     simulatedFor: choice?.simulatedFor || null,
     history: p.comments.map((c) => ({
       by: c.user?.name || c.guestName || 'Equipe',
@@ -174,14 +149,15 @@ function prepare(
   const files = media(p, profileId, catalog);
   if (body.version !== current)
     throw new ConflictException('A versão mudou. Confira a peça atualizada.');
-  if (catalog && p.reviewLinks.length && body.kind === 'APPROVAL') {
+  const policy = policyFor(p);
+  if (!policy && catalog && p.reviewLinks.length && body.kind === 'APPROVAL') {
     throw new ConflictException(
       'Esta peça exige aprovação pelo link do cliente. Use os comentários para a revisão interna.',
     );
   }
   if (
     body.kind === 'APPROVAL' &&
-    latest?.kind === body.kind &&
+    !policy && !p.brandReviewPlan && latest?.kind === body.kind &&
     latest.userId === userId &&
     !!latest.simulatedFor === !!body.simulate &&
     latest.content === text
@@ -252,6 +228,7 @@ export class PilotReviewsService {
     profile: string,
     name: string | null,
     role: ProfileRole,
+    userId?: string,
   ) {
     const { posts, media } = await this.repo.list(org, profile);
     await filterAvailableMedia(media);
@@ -259,7 +236,7 @@ export class PilotReviewsService {
     let invalid: BadRequestException | undefined;
     for (const post of posts) {
       try {
-        visible.push(preview(post, profile, media));
+        visible.push(preview(post, profile, media, userId));
       } catch (error) {
         if (!(error instanceof BadRequestException)) throw error;
         invalid = error;
@@ -293,6 +270,7 @@ export class PilotReviewsService {
           await filterAvailableMedia(media);
           return prepare(post, body, userId, profile, media);
         },
+        { route: body.route, policyRevision: body.policyRevision, confirmSchedule: body.confirmSchedule },
       );
     } catch (e: any) {
       if (['P2002', 'P2025', 'P2034'].includes(e?.code)) {

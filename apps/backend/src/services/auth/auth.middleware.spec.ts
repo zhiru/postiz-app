@@ -73,7 +73,8 @@ const orgsOf: Record<string, any[]> = {
 const makeMiddleware = () =>
   new AuthMiddleware(
     {
-      getOrgsByUserId: async (id: string) => orgsOf[id] || [],
+      getOrgsByUserId: async (id: string, tab?: string) =>
+        (orgsOf[id] || []).map(o => tab ? { ...o, profiles: o.id === 'org-' + tab ? [{ id: tab }] : [] } : o),
       // The membership an impersonation names; only `uo-live` still exists.
       getUserOrg: async (id: string) =>
         id === 'uo-live'
@@ -112,6 +113,7 @@ const fakeResponse = () => {
       res.statusCode = code;
       return res;
     },
+    json: () => { res.sent = true; return res; },
     send: () => {
       res.sent = true;
       return res;
@@ -133,6 +135,27 @@ const run = async (req: any) => {
 };
 
 describe('the workspace a request runs in', () => {
+  it('keeps tabs independent, fails closed on stale ID and never falls back on a write', async () => {
+    const previous = process.env.MALI_COMPATIBILITY_PORT;
+    process.env.MALI_COMPATIBILITY_PORT = 'true';
+    try {
+      const tab = (showprofile: string, method = 'GET', originalUrl = '/studio/brand', showorg?: string) =>
+        run({ method, originalUrl, headers: { showprofile, origin: 'https://app.example.com' }, cookies: { auth: session('member'), showorg } });
+      const [first, second] = await Promise.all([tab('team'), tab('own')]);
+      assert.equal(first.req.org.id, 'org-team');
+      assert.equal(second.req.org.id, 'org-own');
+      for (const denied of [await tab('left'), await tab('unknown'), await tab('team', 'GET', '/settings', 'org-own'),
+        await tab('stale', 'POST', '/profiles')]) {
+        assert.equal(denied.nexted, false);
+        assert.equal(denied.res.statusCode, 403);
+      }
+      assert.equal((await tab('stale','GET','/profiles')).nexted, true);
+    } finally {
+      if (previous === undefined) delete process.env.MALI_COMPATIBILITY_PORT;
+      else process.env.MALI_COMPATIBILITY_PORT = previous;
+    }
+  });
+
   it('opens the workspace the showorg cookie names', async () => {
     const { req, nexted } = await run({
       cookies: { auth: session('member'), showorg: 'org-team' },

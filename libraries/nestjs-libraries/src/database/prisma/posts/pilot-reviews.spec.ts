@@ -34,7 +34,8 @@ function sandbox(reel = false, catalog?: Map<string, string | null>) {
             { path: '/uploads/pilot/02.jpg' },
           ],
     ),
-    integration: { profile: 'fixture', name: 'Canal de teste' },
+    brandReviewPlan: null,
+    integration: { profile: 'fixture', name: 'Canal de teste', providerIdentifier: 'instagram', clientProfile: null },
     comments: [],
   };
   const writes: Record<string, unknown>[] = [];

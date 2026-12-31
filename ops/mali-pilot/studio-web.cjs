@@ -36,6 +36,51 @@ function web({ safe, call, models, paid }) {
     read(await publicUrl(raw), { method: 'GET' }, limit);
 
   return server(async (action, data, authorization) => {
+    if (action === 'brandPage') {
+      assert(!authorization && Object.keys(data).length === 1);
+      // No cookies, bearer, ambient proxy or provider credits. Recheck every
+      // hop using both the public URL validator and the pinned DNS dispatcher.
+      let raw = data.url;
+      const signal = AbortSignal.timeout(14000);
+      for (let hop = 0; hop < 4; hop++) {
+        const url = new URL(await publicUrl(raw));
+        assert(!/^(?:drive|docs|accounts)\.google\.com\.?$/.test(url.hostname));
+        assert(!/[\\\x00-\x1f]/.test(raw));
+        for (const key of url.searchParams.keys()) {
+          assert(/^(?:p|page|id|lang|locale|category|product|utm_[a-z_]+)$/i.test(key));
+        }
+        const res = await call(url.href, {
+          method: 'GET', redirect: 'manual', credentials: 'omit', signal,
+          headers: { accept: 'text/html, text/plain, text/markdown, text/csv' },
+        });
+        if ([301, 302, 303, 307, 308].includes(res.status)) {
+          await res.body?.cancel();
+          const location = res.headers.get('location');
+          assert(location);
+          raw = new URL(location, url).href;
+          continue;
+        }
+        const type = res.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+        if (!res.ok || !['text/html','text/plain','text/markdown','text/csv'].includes(type) ||
+          Number(res.headers.get('content-length')) > 2 * MB) {
+          await res.body?.cancel();
+          throw Error('Unsupported page');
+        }
+        let content = (await bytes(res.body, 2 * MB)).toString('utf8');
+        if (type === 'text/html') {
+          // An inert parser. No scripts, CSS, browser or subresource requests.
+          assert(content.length <= MB && (content.match(/</g) || []).length <= 18000);
+          const fragment = require('jsdom').JSDOM.fragment(content);
+          for (const node of fragment.querySelectorAll('script,style,template,noscript,svg,iframe,object,form,nav,[hidden],[aria-hidden="true"]')) node.remove();
+          for (const node of fragment.querySelectorAll('title,p,li,h1,h2,h3,h4,br,tr,section,div')) node.after('\n');
+          content = [fragment.querySelector('meta[name="description"]')?.getAttribute('content'), fragment.textContent].join('\n');
+        }
+        content = content.replace(/[\x00-\x09\x0b-\x1f ]+/g, ' ').split('\n').map(s => s.trim()).filter(Boolean).join('\n');
+        assert(content.length >= 20);
+        return { name: url.hostname, content: content.slice(0, 16000), shortened: content.length > 16000 };
+      }
+      throw Error('Too many redirects');
+    }
     if (action === 'download') {
       assert(!authorization);
       return download(data.url);
