@@ -3770,5 +3770,15 @@
   "ma_editor_intent": "Você também aprova a versão que está no editor.",
   "ma_editor_later": "Aprovar e agendar",
   "ma_editor_now": "Aprovar e publicar agora",
-  "ma_other_step": "Abra Aprovações para concluir a revisão exigida para esta publicação."
+  "ma_other_step": "Abra Aprovações para concluir a revisão exigida para esta publicação.",
+  "mpl_cards": "Cards",
+  "mpl_rows": "Lista",
+  "mpl_view": "Visualização das publicações",
+  "mpl_loading": "Carregando publicações…",
+  "mpl_failed": "Não foi possível carregar as publicações.",
+  "mpl_retry": "Tentar novamente",
+  "mpl_media": "{count} mídias",
+  "mpl_open": "Abrir publicação de {channel} · {date}",
+  "mpl_page": "Por página",
+  "duplicate": "Duplicar"
 }

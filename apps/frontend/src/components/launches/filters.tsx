@@ -5,6 +5,8 @@ import {
   ListRangeFilter,
 } from '@gitroom/frontend/components/launches/calendar.context';
 import clsx from 'clsx';
+import { CalendarDays, LayoutGrid, List } from 'lucide-react';
+import styles from './publications.module.css';
 import dayjs from 'dayjs';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SelectCustomer } from '@gitroom/frontend/components/launches/select.customer';
@@ -173,7 +175,8 @@ export const Filters = () => {
     });
   }, [calendar]);
 
-  const setList = useCallback(() => {
+  const setList = useCallback((layout: 'cards' | 'rows') => {
+    calendar.setListLayout(layout);
     if (calendar.display === 'list') {
       return;
     }
@@ -370,7 +373,7 @@ export const Filters = () => {
 
   const listRangeOptions = useMemo(() => {
     // Design RANGES only (gridVals) + Pick a date below — owner: menu was too long.
-    // Extra ranges (tomorrow / next7 / month / …) stay in postInListRange for
+    // Extra ranges (tomorrow / next7 / month / …) stay in listBounds for
     // deep-links; they are not offered in this menu.
     const opts: { value: ListRangeFilter; label: string }[] = [
       { value: 'all', label: t('all_dates', 'All dates') },
@@ -455,7 +458,8 @@ export const Filters = () => {
         // flex-wrap: when the controls do not fit one row (tablets, or the
         // customer selector shown), the last ones move to a second row
         // instead of running past the page.
-        containedColumn && 'mx-auto max-w-[860px] px-[4px]'
+        containedColumn && 'mx-auto px-[4px]',
+        isListView ? styles.toolbar : containedColumn && 'max-w-[860px]'
       )}
     >
       {!isListView && (
@@ -603,10 +607,7 @@ export const Filters = () => {
       {isListView && (
         <div
           data-pq="posts-list-toolbar"
-          className={clsx(
-            'flex flex-grow items-center gap-[10px]',
-            touch && 'flex-wrap'
-          )}
+          className="flex min-w-0 flex-grow flex-wrap items-center gap-[10px]"
         >
           {/* List toolbar: Date → Status → flex-1 → Newest/Oldest.
               Status lives here because PostsPanel is unmounted on list. */}
@@ -769,7 +770,7 @@ export const Filters = () => {
               </div>
             )}
           </div>
-          <div className={segment}>
+          <div className={clsx(segment, styles.statuses)}>
             {(
               [
                 ['all', t('all', 'All')],
@@ -781,6 +782,7 @@ export const Filters = () => {
               <button
                 key={value}
                 type="button"
+                aria-pressed={calendar.listState === value}
                 onClick={() => calendar.setListState(value)}
                 className={clsx(
                   segmentItem,
@@ -832,7 +834,7 @@ export const Filters = () => {
       />
       {/* One row on phones too, where this toolbar stacks; both are left out
           without channels, and so is the row. */}
-      <div className="flex items-center gap-[8px] empty:hidden">
+      <div className={clsx('flex items-center gap-[8px] empty:hidden', isListView && styles.channels)}>
         <SearchPostsButton />
         <ChannelFilter />
       </div>
@@ -914,59 +916,33 @@ export const Filters = () => {
           </MobileSheet>
         </>
       )}
-      {!mobile && (
-      <div className={segment}>
+      {(!mobile || isListView) && (
         <div
-          onClick={setCalendarView}
-          className={clsx(
-            segmentItem,
-            touch ? 'min-w-[44px] w-[44px] px-0' : 'w-[30px] px-0',
-            !isListView ? segmentOn : segmentOff
-          )}
+          role="group"
+          aria-label={t('mpl_view', 'Post view')}
+          className={clsx(segment, styles.modes)}
         >
-          {/*calendar*/}
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="17"
-            height="19"
-            viewBox="0 0 17 19"
-            fill="none"
-          >
-            <path
-              d="M15.75 7.41667H0.75M11.5833 0.75V4.08333M4.91667 0.75V4.08333M4.75 17.4167H11.75C13.1501 17.4167 13.8502 17.4167 14.385 17.1442C14.8554 16.9045 15.2378 16.522 15.4775 16.0516C15.75 15.5169 15.75 14.8168 15.75 13.4167V6.41667C15.75 5.01654 15.75 4.31647 15.4775 3.78169C15.2378 3.31129 14.8554 2.92883 14.385 2.68915C13.8502 2.41667 13.1501 2.41667 11.75 2.41667H4.75C3.34987 2.41667 2.6498 2.41667 2.11502 2.68915C1.64462 2.92883 1.26217 3.31129 1.02248 3.78169C0.75 4.31647 0.75 5.01654 0.75 6.41667V13.4167C0.75 14.8168 0.75 15.5169 1.02248 16.0516C1.26217 16.522 1.64462 16.9045 2.11502 17.1442C2.6498 17.4167 3.34987 17.4167 4.75 17.4167Z"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
+          {([
+            ['cards', t('mpl_cards', 'Cards'), LayoutGrid],
+            ['rows', t('mpl_rows', 'List'), List],
+            ['calendar', t('calendar', 'Calendar'), CalendarDays],
+          ] as const).map(([mode, label, Icon]) => {
+            const active = mode === 'calendar' ? !isListView : isListView && calendar.listLayout === mode;
+            return (
+              <button
+                key={mode}
+                type="button"
+                aria-label={label}
+                aria-pressed={active}
+                title={label}
+                onClick={mode === 'calendar' ? setCalendarView : () => setList(mode)}
+                className={clsx(segmentItem, active ? segmentOn : segmentOff)}
+              >
+                <Icon size={16} strokeWidth={1.8} aria-hidden />
+              </button>
+            );
+          })}
         </div>
-        <div
-          onClick={setList}
-          className={clsx(
-            segmentItem,
-            touch ? 'min-w-[44px] w-[44px] px-0' : 'w-[30px] px-0',
-            isListView ? segmentOn : segmentOff
-          )}
-        >
-          {/*list*/}
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="20"
-            height="20"
-            viewBox="0 0 20 20"
-            fill="none"
-          >
-            <path
-              d="M17.5 10L7.5 10M17.5 5.00002L7.5 5.00002M17.5 15L7.5 15M4.16667 10C4.16667 10.4603 3.79357 10.8334 3.33333 10.8334C2.8731 10.8334 2.5 10.4603 2.5 10C2.5 9.53978 2.8731 9.16669 3.33333 9.16669C3.79357 9.16669 4.16667 9.53978 4.16667 10ZM4.16667 5.00002C4.16667 5.46026 3.79357 5.83335 3.33333 5.83335C2.8731 5.83335 2.5 5.46026 2.5 5.00002C2.5 4.53978 2.8731 4.16669 3.33333 4.16669C3.79357 4.16669 4.16667 4.53978 4.16667 5.00002ZM4.16667 15C4.16667 15.4603 3.79357 15.8334 3.33333 15.8334C2.8731 15.8334 2.5 15.4603 2.5 15C2.5 14.5398 2.8731 14.1667 3.33333 14.1667C3.79357 14.1667 4.16667 14.5398 4.16667 15Z"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </div>
-      </div>
       )}
     </div>
   );

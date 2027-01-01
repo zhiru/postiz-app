@@ -182,14 +182,17 @@ describe('phone calendar and composer', () => {
     assert.match(filters, /\{mobile && !isListView && \(/);
   });
 
-  it('hides the calendar/list segment on phone and keeps it on tablet', () => {
+  it('offers cards and list on mobile Posts while keeping the calendar toolbar compact', () => {
     const filters = readFileSync(
       fileURLToPath(new URL('./filters.tsx', import.meta.url)),
       'utf8',
     );
     assert.doesNotMatch(filters, /data-posts-toggle/);
     assert.match(filters, /\{!isListView && !mobile && \(/);
-    assert.match(filters, /\{!mobile && \(/);
+    assert.match(filters, /\{\(!mobile \|\| isListView\) && \(/);
+    assert.match(filters, /'cards', t\('mpl_cards'/);
+    assert.match(filters, /'rows', t\('mpl_rows'/);
+    assert.match(filters, /aria-pressed=\{active\}/);
   });
 
   it('shows the Move sheet instead of HTML5 drag on phone and tablet', () => {

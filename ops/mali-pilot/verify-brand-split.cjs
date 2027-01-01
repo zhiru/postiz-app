@@ -193,6 +193,60 @@ async function check() {
     }));
     mock.method(fs, 'realpath', async (f) => f);
     const model = { model: prisma };
+    // Exercise the same Prisma query as /posts/list, after the split. Rows
+    // with the same timestamp must not repeat or vanish at a page boundary.
+    const { PostsRepository } = require(folder + 'posts/posts.repository.ts');
+    const { inBrand } = require(folder + 'profiles/active-brand.ts');
+    const rolledBack = new Error('End paging fixture');
+    await assert.rejects(
+      prisma.$transaction(async (tx) => {
+        const repo = new PostsRepository({ model: tx });
+        const from = '2032-01-01T03:00:00.000Z';
+        const until = '2032-01-02T03:00:00.000Z';
+        const make = (id, profileId = 'main', date = from) => ({
+          id,
+          group: id,
+          content: id,
+          integrationId: 'ig-' + profileId,
+          publishDate: new Date(date),
+          organizationId: 'internal',
+          profileId,
+          state: 'DRAFT',
+          image: '[]',
+          settings: '{}',
+        });
+        const ids = Array.from({ length: 13 }, (_, n) => 'row-' + (n + 10));
+        await tx.post.createMany({
+          data: [
+            ...ids.map((id) => make(id)),
+            make('outside', 'main', until),
+            make('another', 'individual'),
+          ],
+        });
+        const page = (n, overrides = {}) => inBrand('main', () =>
+          repo.getPostsList('internal', {
+            from, until, limit: 6, page: n, order: 'asc', state: 'draft',
+            ...overrides,
+          })
+        );
+        const seen = [];
+        for (const n of [0, 1, 2]) {
+          const res = await page(n);
+          assert.equal(res.total, 13);
+          assert.equal(res.posts.length, n === 2 ? 1 : 6);
+          assert.equal(res.hasMore, n < 2);
+          seen.push(...res.posts.map((r) => r.id));
+        }
+        assert.deepEqual(seen, ids);
+        assert.equal((await page(0, { integrations: ['ig-individual'] })).total, 0);
+        assert.equal((await page(0, { state: 'published' })).total, 0);
+        assert.equal((await page(0, { order: 'desc' })).posts[0].id, ids.at(-1));
+        throw rolledBack;
+      }),
+      (e) => e === rolledBack,
+    );
+    assert.equal(await prisma.post.count({ where: { id: 'row-10' } }), 0);
+    console.log('PASS list boundaries, brand, status, order and 6+6+1 pages');
     const orgs = new OrganizationRepository(model);
     const profiles = new ProfileRepository(model, model, model, model, model);
     const store = new StudioRepository(model, model);

@@ -2,7 +2,7 @@ import { brandConnect, brandFilter, brandPostFilter, postRelationFilter } from '
 import { PrismaTransaction } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { PrismaRepository } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { withPostChannelDisplayName } from '@gitroom/nestjs-libraries/database/prisma/integrations/channel.display.name';
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { Post as PostBody } from '@gitroom/nestjs-libraries/dtos/posts/create.post.dto';
 import {
   APPROVED_SUBMIT_FOR_ORDER,
@@ -445,6 +445,14 @@ export class PostsRepository {
   }
 
   async getPostsList(orgId: string, query: GetPostsListDto) {
+    const from = query.from ? new Date(query.from) : undefined;
+    const until = query.until ? new Date(query.until) : undefined;
+    if (from && until && from >= until) {
+      throw new BadRequestException('The end date must be after the start date.');
+    }
+    const window = from || until
+      ? [{ publishDate: { ...(from && { gte: from }), ...(until && { lt: until }) } }]
+      : [];
     const page = query.page || 0;
     const limit = query.limit || 20;
     const skip = page * limit;
@@ -479,6 +487,7 @@ export class PostsRepository {
             },
           ],
         },
+        ...window,
       ],
       ...stateAndDate,
       // Published / Drafts / All: any publishDate so All is mixed history +
@@ -513,9 +522,8 @@ export class PostsRepository {
         where,
         skip,
         take: limit,
-        orderBy: {
-          publishDate: orderDirection,
-        },
+        // Several channels can share a minute. Keep ties stable across pages.
+        orderBy: [{ publishDate: orderDirection }, { id: orderDirection }],
         select: {
           id: true,
           content: true,

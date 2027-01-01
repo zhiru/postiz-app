@@ -76,7 +76,9 @@ import { Button } from '@gitroom/react/form/button';
 import { PostQueenLogo } from '@gitroom/frontend/components/ui/logo.component';
 import { NoChannelsArt } from '@gitroom/frontend/components/ui/no-channels-art';
 import { useViewport } from '@gitroom/frontend/components/layout/use.viewport';
-import { Pagination } from '@gitroom/frontend/components/media/media.pagination';
+import { Clock3, Images } from 'lucide-react';
+import { PostListFeedback, PostsPaging } from './posts-paging';
+import publications from './publications.module.css';
 import { useRouter } from 'next/navigation';
 import { useTour } from '@gitroom/frontend/components/onboarding/tour';
 import { Skeleton } from '@gitroom/react/ui/skeleton';
@@ -188,6 +190,7 @@ const isVideoPath = (path: string) =>
 export function firstCalendarMedia(image: unknown): {
   src: string;
   video: boolean;
+  count: number;
 } | null {
   let list: unknown = image;
   if (typeof image === 'string') {
@@ -211,7 +214,31 @@ export function firstCalendarMedia(image: unknown): {
     typeof first.thumbnail === 'string' && first.thumbnail
       ? first.thumbnail
       : '';
-  return { src: video && thumb ? thumb : path, video };
+  return { src: video && thumb ? thumb : path, video, count: list.length };
+}
+
+// An offscreen clip without a poster should not download its first frames
+// just because it is on the current page. This never starts playback.
+function CardVideo({ src }: { src: string }) {
+  const element = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const video = element.current;
+    if (!video) return;
+    const load = () => { video.src = src + '#t=0.1'; };
+    if (typeof IntersectionObserver === 'undefined') {
+      load();
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        observer.disconnect();
+        load();
+      }
+    }, { rootMargin: '120px' });
+    observer.observe(video);
+    return () => observer.disconnect();
+  }, [src]);
+  return <video ref={element} muted playsInline preload="metadata" aria-hidden />;
 }
 
 function CalendarMediaThumb({
@@ -220,9 +247,10 @@ function CalendarMediaThumb({
   className,
 }: {
   image: unknown;
-  size: 'week' | 'month' | 'day';
+  size: 'week' | 'month' | 'day' | 'card';
   className?: string;
 }) {
+  const t = useT();
   const media = firstCalendarMedia(image);
   if (!media) return null;
   const videoEl = media.video && isVideoPath(media.src);
@@ -234,7 +262,15 @@ function CalendarMediaThumb({
         className
       )}
     >
-      {videoEl ? (
+      {size === 'card' && media.count > 1 && (
+        <span className={publications.stack}
+          aria-label={t('mpl_media', '{count} media items').replace('{count}', String(media.count))}>
+          <Images aria-hidden size={15} /> {media.count}
+        </span>
+      )}
+      {videoEl && size === 'card' ? (
+        <CardVideo key={media.src} src={media.src} />
+      ) : videoEl ? (
         <video
           className="h-full w-full object-cover"
           src={`${media.src}#t=0.1`}
@@ -247,6 +283,7 @@ function CalendarMediaThumb({
         <img
           className="h-full w-full object-cover"
           src={media.src}
+          loading="lazy"
           alt=""
           decoding="async"
         />
@@ -1096,12 +1133,11 @@ export const ListView = () => {
   const { touch } = useViewport();
   const { longDatePattern } = useDateFormat();
   const {
-    loading,
+    listLoading,
+    listError,
+    listLayout,
     listPosts,
     listState,
-    listPage,
-    listTotalPages,
-    setListPage,
     listSort,
     listRange,
     setListRange,
@@ -1211,8 +1247,10 @@ export const ListView = () => {
   } = usePostActions();
 
   // Group posts by date; day headers follow listSort (Newest → later days first).
+  const cards = listLayout === 'cards';
   const groupedPosts = useMemo(() => {
-    const groups: { [key: string]: any[] } = {};
+    if (cards) return [];
+    const groups: { [key: string]: typeof listPosts } = {};
     listPosts.forEach((post) => {
       const dateKey = fromUtc(post.publishDate).format('YYYY-MM-DD');
       if (!groups[dateKey]) {
@@ -1223,22 +1261,9 @@ export const ListView = () => {
     return Object.entries(groups).sort(([a], [b]) =>
       listSort === 'desc' ? b.localeCompare(a) : a.localeCompare(b)
     );
-  }, [listPosts, listSort]);
+  }, [cards, listPosts, listSort]);
 
-  if (loading && !listPosts.length) {
-    return (
-      <div
-        role="status"
-        aria-busy="true"
-        aria-label="Loading"
-        className="flex min-h-0 flex-1 flex-col gap-[10px]"
-      >
-        {Array.from({ length: 6 }).map((_, i) => (
-          <Skeleton key={i} className="h-[68px] w-full rounded-[12px]" />
-        ))}
-      </div>
-    );
-  }
+  if (listLoading || listError) return <PostListFeedback />;
 
   if (listPosts.length === 0) {
     if (noChannels) {
@@ -1312,9 +1337,26 @@ export const ListView = () => {
     );
   }
 
+  const renderPost = (post: (typeof listPosts)[number]) => (
+    <ListItem
+      key={post.id}
+      post={post}
+      card={cards}
+      statistics={openStatistics(post.id)}
+      missingRelease={openMissingRelease(post.id)}
+      editPost={editPost(post, false)}
+      duplicatePost={editPost(post, true)}
+      copyDebugJson={user?.isSuperAdmin ? copyDebugJson(post) : undefined}
+      deletePost={deletePost(post)}
+    />
+  );
+
   return (
-    <div className="mx-auto flex w-full max-w-[860px] flex-col px-[4px] pb-[40px] pt-[4px]">
-      {groupedPosts.map(([dateKey, datePosts]) => (
+    <div className={publications.results} data-layout={listLayout}>
+      <PostsPaging top />
+      {cards ? (
+        <div className={publications.grid}>{listPosts.map(renderPost)}</div>
+      ) : groupedPosts.map(([dateKey, datePosts]) => (
         <Fragment key={dateKey}>
           <div className="flex items-center gap-[10px] pb-[9px] pt-[18px]">
             <span className="shrink-0 text-[11.5px] font-[600] uppercase tracking-[0.05em] text-pqSoft">
@@ -1327,32 +1369,11 @@ export const ListView = () => {
             </span>
           </div>
           <div className="flex flex-col gap-[6px]">
-            {datePosts.map((post) => (
-              <ListItem
-                key={post.id}
-                post={post}
-                statistics={openStatistics(post.id)}
-                missingRelease={openMissingRelease(post.id)}
-                editPost={editPost(post, false)}
-                duplicatePost={editPost(post, true)}
-                copyDebugJson={
-                  user?.isSuperAdmin ? copyDebugJson(post) : undefined
-                }
-                deletePost={deletePost(post)}
-              />
-            ))}
+            {datePosts.map(renderPost)}
           </div>
         </Fragment>
       ))}
-      {listTotalPages > 1 && (
-        <div className="pb-[8px] pt-[16px]">
-          <Pagination
-            current={listPage}
-            totalPages={listTotalPages}
-            setPage={setListPage}
-          />
-        </div>
-      )}
+      <PostsPaging />
     </div>
   );
 };
@@ -2776,6 +2797,7 @@ export const ListItem: FC<{
   missingRelease?: () => void;
   /** Show the date beside the time, for rows not grouped under a day header. */
   withDate?: boolean;
+  card?: boolean;
   post: Post & {
     integration: Integration;
     tags: {
@@ -2794,17 +2816,22 @@ export const ListItem: FC<{
     statistics,
     missingRelease,
     withDate,
+    card = false,
     post,
   } = props;
   const { disableXAnalytics } = useVariables();
   const { integrations } = useCalendar();
   const state = displayPostState(post.state, post.publishDate);
+  const date = fromUtc(post.publishDate).format(
+    card || withDate ? mediumDateTimePattern() : timePattern()
+  );
+  const caption = stripHtmlValidation('none', post.content, false, true, false).trim();
   const {
     headerRef,
     leadRef,
     badgeRef,
     onHeader: publishedOnHeader,
-  } = usePublishedOnHeader(state === 'PUBLISHED');
+  } = usePublishedOnHeader(!card && state === 'PUBLISHED');
   const channelHandle = postChannelHandle(post, integrations);
   // Same as calendar cells: display may say Published for past QUEUE.
   const canEdit = post.state !== 'PUBLISHED';
@@ -2947,6 +2974,7 @@ export const ListItem: FC<{
   return (
     <div
       data-ci="1"
+      data-post-card={card || undefined}
       onClick={onEdit}
       className="group isolate relative flex w-full min-w-0 cursor-pointer overflow-hidden rounded-pqMd bg-pqPop text-start shadow-[inset_0_0_0_1px_var(--border)] transition-shadow hover:shadow-[inset_0_0_0_1px_var(--brand),var(--e2)]"
     >
@@ -2961,7 +2989,7 @@ export const ListItem: FC<{
         </span>
       )}
       <span
-        className="w-[3px] shrink-0"
+        className={card ? 'hidden' : 'w-[3px] shrink-0'}
         style={{
           background: accent,
           backgroundImage:
@@ -2978,12 +3006,13 @@ export const ListItem: FC<{
             'flex min-w-0 items-center gap-[9px]',
             // A full date is wider than a time: on a narrow row the chips
             // move under it rather than running into it.
-            withDate && 'flex-wrap gap-y-[6px]'
+            (withDate || card) && 'flex-wrap gap-y-[6px]'
           )}
         >
           <div
             ref={leadRef}
-            className="flex min-w-0 items-center gap-[9px]"
+            className={clsx('flex min-w-0 items-center gap-[9px]', card && publications.lead,
+              card && sheetTrigger && 'pe-[42px]')}
           >
             {isBrandMark(post.integration?.providerIdentifier) ? (
               <BrandMarkLead
@@ -3012,20 +3041,24 @@ export const ListItem: FC<{
                 />
               </>
             )}
-            <span className="min-w-0 truncate text-[13px] font-[600] text-pqText">
-              {post.integration.name}
-            </span>
-            {!!channelHandle && (
-              <span className="min-w-0 truncate text-[12px] font-[500] text-pqMuted">
-                {channelHandle}
+            <span className={card ? 'flex min-w-0 flex-col gap-[1px]' : 'contents'}>
+              <span className="min-w-0 truncate text-[13px] font-[600] text-pqText">
+                {post.integration.name}
               </span>
-            )}
-            <span className="shrink-0 text-[12.5px] font-[600] text-pqSoft">
-              {fromUtc(post.publishDate).format(
-                withDate ? mediumDateTimePattern() : timePattern()
+              {!!channelHandle && (
+                <span className="min-w-0 truncate text-[12px] font-[500] text-pqMuted">
+                  {channelHandle}
+                </span>
               )}
             </span>
+            {!card && <span className="shrink-0 text-[12.5px] font-[600] text-pqSoft">{date}</span>}
           </div>
+          {card && (
+            <>
+              <CalendarMediaThumb image={post.image} size="card" />
+              <span className={publications.date}><Clock3 size={14} aria-hidden />{date}</span>
+            </>
+          )}
           <span className="min-w-0 flex-1" />
           {state === 'ERROR' && (
             <span
@@ -3041,7 +3074,7 @@ export const ListItem: FC<{
               {post.creationMethod}
             </span>
           )}
-          {(state !== 'PUBLISHED' || publishedOnHeader) && (
+          {(card || state !== 'PUBLISHED' || publishedOnHeader) && (
             <span
               data-published-at={
                 state === 'PUBLISHED' ? 'header' : undefined
@@ -3074,7 +3107,7 @@ export const ListItem: FC<{
           )}
         </div>
         <div className="flex min-w-0 items-start gap-[6px]">
-          {state === 'PUBLISHED' && !publishedOnHeader && (
+          {!card && state === 'PUBLISHED' && !publishedOnHeader && (
             <span
               data-published-at="title"
               className="mt-[2px] flex h-[20px] w-fit shrink-0 items-center gap-[5px] self-start whitespace-nowrap rounded-full bg-pqOkSoft pe-[8px] ps-[7px] text-[11px] font-[600] text-pqOk"
@@ -3086,15 +3119,18 @@ export const ListItem: FC<{
               {t('published', 'Published')}
             </span>
           )}
-          <div className="min-w-0 flex-1 line-clamp-2 break-words text-start text-[13.5px] leading-[1.5] text-pqText">
-            {stripHtmlValidation(
-              'none',
-              post.content,
-              false,
-              true,
-              false
-            ).trim() || t('no_content', 'no content')}
-          </div>
+          <button
+            type="button"
+            aria-label={t('mpl_open', 'Open post from {channel} · {date}')
+              .replace('{channel}', channelHandle || post.integration.name)
+              .replace('{date}', date)}
+            className={clsx(
+              'min-w-0 flex-1 cursor-pointer break-words text-start text-[13.5px] leading-[1.5] text-pqText focus-visible:outline-pqBrand',
+              card ? [publications.caption, 'line-clamp-3'] : 'line-clamp-2'
+            )}
+          >
+            {caption || t('no_content', 'no content')}
+          </button>
         </div>
         {!!post.tags?.length && (
           <div className="flex flex-wrap items-center gap-[5px]">
@@ -3114,10 +3150,11 @@ export const ListItem: FC<{
           </div>
         )}
       </div>
-      <CalendarMediaThumb image={post.image} size="day" />
+      {!card && <CalendarMediaThumb image={post.image} size="day" />}
       <PostCardActions
         clusterClassName="absolute bottom-[9px] end-[9px] z-[5] flex gap-[1px] rounded-[8px] bg-pqInner p-[2px] opacity-0 shadow-[var(--e2),inset_0_0_0_1px_var(--border)] transition-opacity focus-within:opacity-100 group-hover:opacity-100"
         triggerClassName={
+          card ? 'absolute top-[4px] end-[6px] z-[5]' :
           sheetTrigger
             ? 'relative z-[5] me-[8px] mt-[8px] shrink-0 self-start'
             : 'absolute bottom-[9px] end-[9px] z-[5]'
@@ -3135,14 +3172,14 @@ export const ListItem: FC<{
           </button>
         )}
         {canEdit && (
-          <button type="button" className={actionButton} onClick={onEdit}>
+          <button type="button" aria-label={t('edit', 'Edit')} className={actionButton} onClick={onEdit}>
             <EditPost tooltip={demo ? demoTooltip : undefined} />
           </button>
         )}
         {canEdit && !demo && (
           <CalendarMoveButton post={post} className={actionButton} />
         )}
-        <button type="button" className={actionButton} onClick={onDuplicate}>
+        <button type="button" aria-label={t('duplicate', 'Duplicate')} className={actionButton} onClick={onDuplicate}>
           <Duplicate tooltip={demo ? demoTooltip : undefined} />
         </button>
         <GoToLivePostButton
@@ -3153,17 +3190,18 @@ export const ListItem: FC<{
           demoTooltip={demoTooltip}
           onDemo={explainDemo}
         />
-        <button type="button" className={actionButton} onClick={preview}>
+        <button type="button" aria-label={t('preview_post', 'Preview Post')} className={actionButton} onClick={preview}>
           <Preview tooltip={demo ? demoTooltip : undefined} />
         </button>
         {onStatistics && (
-          <button type="button" className={actionButton} onClick={onStatistics}>
+          <button type="button" aria-label={t('post_statistics', 'Post Statistics')} className={actionButton} onClick={onStatistics}>
             <Statistics />
           </button>
         )}
         <button
           type="button"
           className={clsx(actionButton, 'hover:text-pqWarn')}
+          aria-label={t('delete_post', 'Delete Post')}
           onClick={onDelete}
         >
           <DeletePost tooltip={demo ? demoTooltip : undefined} />

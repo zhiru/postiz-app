@@ -2260,5 +2260,15 @@
   "ma_editor_intent": "This also approves the version shown in the editor.",
   "ma_editor_later": "Approve and schedule",
   "ma_editor_now": "Approve and publish now",
-  "ma_other_step": "Open Approvals to complete the review required for this post."
+  "ma_other_step": "Open Approvals to complete the review required for this post.",
+  "mpl_cards": "Cards",
+  "mpl_rows": "List",
+  "mpl_view": "Post view",
+  "mpl_loading": "Loading posts…",
+  "mpl_failed": "Could not load these posts.",
+  "mpl_retry": "Try again",
+  "mpl_media": "{count} media items",
+  "mpl_open": "Open post from {channel} · {date}",
+  "mpl_page": "Per page",
+  "duplicate": "Duplicate"
 }

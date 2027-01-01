@@ -26,6 +26,8 @@ import isoWeek from 'dayjs/plugin/isoWeek';
 import weekOfYear from 'dayjs/plugin/weekOfYear';
 import { extend } from 'dayjs';
 import useCookie from 'react-use-cookie';
+import { selectedProfile } from '@gitroom/helpers/utils/custom.fetch.func';
+import { listBounds, listSize, listStateForSeeAll, validListDay } from './posts-window';
 import {
   fromUtc,
   newDayjs,
@@ -96,6 +98,7 @@ export type ListRangeFilter =
   | 'past'
   | `day:${string}`;
 export type ListSortOrder = 'asc' | 'desc';
+export type ListLayout = 'cards' | 'rows';
 
 /** Ranges that only make sense with past rows (Drafts / Posted). */
 export const PAST_ORIENTED_LIST_RANGES: readonly ListRangeFilter[] = [
@@ -113,28 +116,6 @@ function isPastListDayRange(range: ListRangeFilter, now: dayjs.Dayjs = newDayjs(
     range.startsWith('day:') &&
     newDayjs(range.slice(4)).endOf('day').isBefore(now)
   );
-}
-
-/** Calendar cell → Posts tab. Scheduled is still upcoming-only (API gte now). */
-export function listStateForSeeAll(
-  date: dayjs.Dayjs,
-  states: Array<string | undefined> = [],
-  now: dayjs.Dayjs = newDayjs()
-): ListStateFilter {
-  const unique = new Set(
-    states
-      .filter((s): s is string => !!s)
-      .map((s) => s.toUpperCase())
-  );
-  if (unique.size === 1) {
-    if (unique.has('PUBLISHED')) return 'published';
-    if (unique.has('DRAFT')) return 'draft';
-    if (unique.has('QUEUE')) return 'scheduled';
-  }
-  if (unique.has('PUBLISHED')) return 'published';
-  if (date.endOf('day').isBefore(now)) return 'published';
-  if (unique.has('DRAFT') && !unique.has('QUEUE')) return 'draft';
-  return 'all';
 }
 
 export function postStatesOnDay(
@@ -157,58 +138,6 @@ function listStateMatchesPost(
   if (listState === 'published') return st === 'PUBLISHED';
   return true;
 }
-
-function postInListRange(
-  publishDate: string | Date,
-  range: ListRangeFilter,
-  weekStart: dayjs.Dayjs
-) {
-  const d = fromUtc(publishDate).startOf('day');
-  const today = newDayjs().startOf('day');
-  if (range === 'all') return true;
-  if (range.startsWith('day:')) {
-    return d.format('YYYY-MM-DD') === range.slice(4);
-  }
-  if (range === 'today') return d.isSame(today, 'day');
-  if (range === 'tomorrow') return d.isSame(today.add(1, 'day'), 'day');
-  if (range === 'yesterday') return d.isSame(today.subtract(1, 'day'), 'day');
-  if (range === 'week') {
-    return (
-      !d.isBefore(weekStart, 'day') &&
-      !d.isAfter(weekStart.add(6, 'day'), 'day')
-    );
-  }
-  if (range === 'next3') {
-    return (
-      !d.isBefore(today, 'day') && !d.isAfter(today.add(2, 'day'), 'day')
-    );
-  }
-  if (range === 'next7') {
-    return (
-      !d.isBefore(today, 'day') && !d.isAfter(today.add(6, 'day'), 'day')
-    );
-  }
-  if (range === 'month') {
-    const start = today.startOf('month');
-    const end = today.endOf('month').startOf('day');
-    return !d.isBefore(start, 'day') && !d.isAfter(end, 'day');
-  }
-  if (range === 'nextMonth') {
-    const start = today.add(1, 'month').startOf('month');
-    const end = today.add(1, 'month').endOf('month').startOf('day');
-    return !d.isBefore(start, 'day') && !d.isAfter(end, 'day');
-  }
-  if (range === 'pastWeek') {
-    // Previous ISO week (Mon–Sun), pairing with "This week".
-    const start = weekStart.subtract(7, 'day');
-    const end = weekStart.subtract(1, 'day');
-    return !d.isBefore(start, 'day') && !d.isAfter(end, 'day');
-  }
-  if (range === 'past') return d.isBefore(today, 'day');
-  return true;
-}
-
-const LIST_PAGE_SIZE = 100;
 
 export const CalendarContext = createContext({
   startDate: newDayjs().startOf('isoWeek').format('YYYY-MM-DD'),
@@ -267,6 +196,13 @@ export const CalendarContext = createContext({
   // request's own state — `loading` above follows whichever view is on screen.
   listLoading: true,
   listPage: 0,
+  listPageSize: 12,
+  setListPageSize: (_size: number) => {},
+  listLayout: 'cards' as ListLayout,
+  setListLayout: (_layout: ListLayout) => {},
+  listError: false,
+  retryList: () => {},
+  listKey: null as string | null,
   listTotalPages: 0,
   listTotal: 0,
   postsPanelOpen: true,
@@ -431,6 +367,15 @@ export const CalendarWeekProvider: FC<{
 
   // List view state
   const [listPage, setListPage] = useState(0);
+  // The rail can switch from a paged calendar panel without calling setFilters.
+  useEffect(() => setListPage(0), [display]);
+  const [listLayout, setListLayout] = useState<ListLayout>('cards');
+  const [storedSize, rememberSize] = useCookie('posts-page-size', '12');
+  const listPageSize = listSize(Number(storedSize));
+  const setListPageSize = useCallback((size: number) => {
+    rememberSize(String(listSize(size)), { days: 365 });
+    setListPage(0);
+  }, [rememberSize]);
   // List toolbar defaults to All (mixed states, newest first). Posts panel
   // tabs stay Scheduled / Drafts / Posted only — no All there.
   const [listState, setListStateRaw] = useState<ListStateFilter>('all');
@@ -471,7 +416,7 @@ export const CalendarWeekProvider: FC<{
   const requestScrollToNow = useCallback(() => {
     setScrollToNowToken((n) => n + 1);
   }, []);
-  const initListDay = searchParams.get('listDay');
+  const initListDay = validListDay(searchParams.get('listDay'));
   const [listRange, setListRangeRaw] = useState<ListRangeFilter>(
     initListDay ? (`day:${initListDay}` as ListRangeFilter) : 'all'
   );
@@ -559,43 +504,34 @@ export const CalendarWeekProvider: FC<{
   const activeListState: ListStateFilter =
     filters.display === 'list' ? listState : panelListState;
 
-  // List view data fetcher
-  // The list paginates on the server, so the channel filter has to go there
-  // too: filtering one page on the client left the page count wrong.
-  const listParams = useMemo(() => {
-    return new URLSearchParams({
-      page: listPage.toString(),
-      limit: String(LIST_PAGE_SIZE),
-      customer: filters?.customer?.toString() || '',
-      state: activeListState,
-      order: listSort,
-      ...(channelFilter.length
-        ? { integrations: channelFilter.join(',') }
-        : {}),
-    }).toString();
-  }, [listPage, filters.customer, activeListState, listSort, channelFilter]);
-
-  // One page at a time (Previous / page / Next) — same model as Insert media.
-  // Earlier "Show more" stacked every page under one key; edits then had to
-  // revalidate the whole stack. Single-page fetch keeps SWR and the UI simple.
+  // One shared clock updates relative ranges at a local day boundary.
+  const currentHour = useNow('hour');
+  const bounds = useMemo(
+    () => listBounds(filters.display === 'list' ? listRange : 'all', currentHour),
+    [filters.display, listRange, currentHour]
+  );
+  const listParams = new URLSearchParams({
+    page: String(listPage),
+    limit: String(listPageSize),
+    customer: filters.customer || '',
+    state: activeListState,
+    order: listSort,
+    ...(channelFilter.length ? { integrations: channelFilter.join(',') } : {}),
+    ...bounds,
+  }).toString();
+  // Isolate the cached result as well as the server query. The active brand
+  // travels in the authenticated request headers, never a caller-supplied id.
+  const listKey = filters.display === 'list' || (postsPanelOpen && panelTabResolved)
+    ? `/posts-list-${user?.orgId || ''}:${selectedProfile() || ''}:${listParams}`
+    : null;
   const loadListData = useCallback(async () => {
-    const pageParams = new URLSearchParams({
-      page: listPage.toString(),
-      limit: String(LIST_PAGE_SIZE),
-      customer: filters?.customer?.toString() || '',
-      state: activeListState,
-      order: listSort,
-      ...(channelFilter.length
-        ? { integrations: channelFilter.join(',') }
-        : {}),
-    }).toString();
-    const response = await fetch(`/posts/list?${pageParams}`);
+    const response = await fetch(`/posts/list?${listParams}`);
+    if (!response.ok) throw new Error('Post list unavailable');
     const data = expandPostsList(await response.json());
-    return {
-      posts: data?.posts || [],
-      total: data?.total || 0,
-    };
-  }, [listPage, filters.customer, activeListState, listSort, channelFilter, fetch]);
+    if (!Array.isArray(data.posts) || !Number.isSafeInteger(data.total) || data.total < 0)
+      throw new Error('Invalid post list');
+    return { posts: data.posts, total: data.total as number };
+  }, [listParams, fetch]);
 
   // First open of the posts panel (or org/customer change): pick a tab that
   // has rows — scheduled → draft → published. Manual tab clicks stick via
@@ -684,25 +620,37 @@ export const CalendarWeekProvider: FC<{
     }
   );
 
-  // SWR for list view
+  // A new filter never renders another page's rows. Background refreshes
+  // of the same page do not interrupt reading or move keyboard focus.
   const {
     data: listData,
-    isLoading: listIsLoading,
-  } = useSWR(
-    filters.display === 'list' || (postsPanelOpen && panelTabResolved)
-      ? `/posts-list-${listParams}`
-      : null,
-    loadListData,
-    {
-      refreshInterval: refreshFor,
-      refreshWhenOffline: false,
-      refreshWhenHidden: false,
-      revalidateOnFocus: false,
-      // "Show more" and the panel tabs change the key; without this the rows
-      // already read blink out for a spinner. The design appends beneath them.
-      keepPreviousData: true,
-    }
-  );
+    isValidating: listValidating,
+    error: listFailure,
+    mutate: reloadList,
+  } = useSWR(listKey, loadListData, {
+    refreshInterval: refreshFor,
+    refreshWhenOffline: false,
+    refreshWhenHidden: false,
+    revalidateOnFocus: false,
+    keepPreviousData: false,
+    shouldRetryOnError: false,
+    // A navigation requests its own fresh page below, even on a quick return
+    // to a cached key. Keep SWR for invalidation and background polling.
+    revalidateIfStale: false,
+    revalidateOnMount: false,
+    fallbackData: { posts: [], total: 0 },
+  });
+  const [settledKey, setSettledKey] = useState<string | null>(null);
+  useEffect(() => {
+    setSettledKey(null);
+    if (!listKey) return;
+    let current = true;
+    const finish = () => {
+      if (current) setSettledKey(listKey);
+    };
+    void reloadList().then(finish, finish);
+    return () => { current = false; };
+  }, [listKey, reloadList]);
 
   const defaultSign = useCallback(async () => {
     return await (await fetch('/signatures/default')).json();
@@ -772,9 +720,7 @@ export const CalendarWeekProvider: FC<{
       setFilters(newFilters);
       setInternalData([]);
 
-      // Reset paging on every display switch, not just into list: the posts
-      // panel shares the list query, so a page count left behind by the list
-      // view would make the panel fetch the whole stack of pages.
+      // The list and calendar panel share a page index but may have different totals.
       setListPage(0);
 
       // Leaving Posts clears a day chip; entering list without a day keeps it.
@@ -811,7 +757,7 @@ export const CalendarWeekProvider: FC<{
     const urlStart = searchParams.get('startDate');
     const urlEnd = searchParams.get('endDate');
     const urlCustomer = searchParams.get('customer');
-    const urlListDay = searchParams.get('listDay');
+    const urlListDay = validListDay(searchParams.get('listDay'));
 
     // Rail navigations update the URL but not the cookie; keep them aligned.
     //
@@ -855,8 +801,10 @@ export const CalendarWeekProvider: FC<{
       };
     });
     if (urlListDay) {
-      setListRangeRaw(`day:${urlListDay}`);
-    } else if (urlDisplay !== 'list') {
+      const next = `day:${urlListDay}` as ListRangeFilter;
+      if (next !== listRangeRef.current) setListRange(next);
+    } else if (urlDisplay !== 'list' || listRangeRef.current.startsWith('day:')) {
+      setListPage(0);
       setListRangeRaw('all');
     }
 
@@ -879,6 +827,7 @@ export const CalendarWeekProvider: FC<{
     displaySaved,
     savedView,
     setDisplaySaved,
+    setListRange,
     requestScrollToNow,
     tourRunning,
   ]);
@@ -942,61 +891,28 @@ export const CalendarWeekProvider: FC<{
   );
 
   const listPosts = useMemo(() => {
-    const weekStart = demoWeekStart;
-    // Filtered by channel on the server (see listParams); this only hides the
-    // previous selection's rows that keepPreviousData shows until it answers.
-    let rows: any[] = rawListPosts.filter(matchChannel);
-    if (!rows.length && !realPosts.length && tourDemo.length) {
-      rows = mapTourDemo();
+    if (rawListPosts.length || realPosts.length || !tourDemo.length) {
+      return rawListPosts.filter(matchChannel);
     }
-    // Day deep-link: if this list page has not loaded that day yet, fall back to
-    // calendar rows already on screen (See all from a cell). After the list
-    // fetch (or an optimistic delete) has a payload, do not resurrect rows
-    // from the other view's keepPreviousData cache — unless the page still
-    // has zero rows for this day (Scheduled/All hide past; keepPreviousData
-    // of the panel would otherwise flash "No posts").
-    if (
-      listRange.startsWith('day:') &&
-      !rows.some((p) => postInListRange(p.publishDate, listRange, weekStart))
-    ) {
-      const dayRows = (realPosts.length ? realPosts : posts).filter(
-        (p: { publishDate: string | Date; state?: string }) =>
-          postInListRange(p.publishDate, listRange, weekStart) &&
-          matchChannel(p) &&
-          listStateMatchesPost(p.state, listState)
-      );
-      if (dayRows.length) rows = dayRows;
-    }
-    rows = rows.filter((p) =>
-      postInListRange(p.publishDate, listRange, weekStart)
-    );
-    rows = [...rows].sort((a, b) => {
-      const ta = dayjs.utc(a.publishDate).valueOf();
-      const tb = dayjs.utc(b.publishDate).valueOf();
-      return listSort === 'asc' ? ta - tb : tb - ta;
+    // Only synthetic rows from the guided tour are local. Never refill an
+    // empty response from an unrelated cached calendar day.
+    return mapTourDemo().filter((p) => {
+      const time = dayjs.utc(p.publishDate).valueOf();
+      return matchChannel(p) && listStateMatchesPost(p.state, activeListState) &&
+        (!bounds.from || time >= Date.parse(bounds.from)) &&
+        (!bounds.until || time < Date.parse(bounds.until));
     });
-    return rows;
-  }, [
-    listData,
-    rawListPosts,
-    matchChannel,
-    realPosts,
-    posts,
-    tourDemo.length,
-    mapTourDemo,
-    demoWeekStart,
-    listRange,
-    listSort,
-    listState,
-  ]);
+  }, [rawListPosts, realPosts.length, matchChannel, tourDemo.length, mapTourDemo, activeListState, bounds]);
 
-  // Always use the server total for pagination. The client range filter
-  // shrinks the *current page* only — deriving hasMore from that length stopped
-  // "Show more" early while later pages still matched.
-  const listTotal = listData?.total || 0;
-  const listTotalPages = Math.max(
-    1,
-    Math.ceil((listData?.total || 0) / LIST_PAGE_SIZE)
+  const listTotal = listData?.total ?? 0;
+  const listTotalPages = Math.max(1, Math.ceil(listTotal / listPageSize));
+  const overrun = !!listKey && listKey === settledKey && !listFailure &&
+    listPage >= listTotalPages;
+  useEffect(() => {
+    if (overrun && !listValidating) setListPage(listTotalPages - 1);
+  }, [overrun, listValidating, listTotalPages]);
+  const listBusy = !!listKey && (
+    settledKey !== listKey || overrun || (listValidating && !!listFailure)
   );
 
   const openPostsForDay = useCallback(
@@ -1063,7 +979,8 @@ export const CalendarWeekProvider: FC<{
   // `/posts-` key so both caches, including keepPreviousData from the other
   // view, actually refetch.
   const reloadCalendarView = useCallback(() => {
-    void globalMutate(isPostsSwrKey, undefined, { revalidate: true });
+    // No data argument: retain the current page until its refresh finishes.
+    void globalMutate(isPostsSwrKey);
   }, [globalMutate]);
 
   const dropPostGroupFromView = useCallback(
@@ -1080,11 +997,7 @@ export const CalendarWeekProvider: FC<{
   );
 
   // Determine loading state based on current view
-  const loading = filters.display === 'list' ? listIsLoading : calendarIsLoading;
-
-  // One clock for every calendar cell, instead of a timer per cell: a cell
-  // whose hour has passed stops taking drops while the calendar stays open.
-  const currentHour = useNow('hour');
+  const loading = filters.display === 'list' ? listBusy : calendarIsLoading;
 
   const calendarPosts = useMemo(() => {
     const base = calendarIsLoading ? [] : internalData;
@@ -1118,9 +1031,20 @@ export const CalendarWeekProvider: FC<{
         sets: sets || [],
         signature: sign,
         // List view specific
-        listPosts,
+        listPosts: listBusy || listFailure ? [] : listPosts,
+        listKey,
+        listLayout,
+        setListLayout,
+        listPageSize,
+        setListPageSize,
+        listError: !!listFailure,
+        retryList: () => {
+          void reloadList().catch((): void => {
+            // SWR reports the failure through listError.
+          });
+        },
         listLoading:
-          listIsLoading ||
+          listBusy ||
           (postsPanelOpen && filters.display !== 'list' && !panelTabResolved),
         listPage,
         listTotalPages,

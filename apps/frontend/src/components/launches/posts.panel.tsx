@@ -2,6 +2,7 @@
 
 import { FC, useCallback, useEffect, useMemo, useRef } from 'react';
 import clsx from 'clsx';
+import { PostListFeedback, PostsPaging } from './posts-paging';
 import { useRouter } from 'next/navigation';
 import { useDrag, useDrop } from 'react-dnd';
 import ImageWithFallback from '@gitroom/react/helpers/image.with.fallback';
@@ -74,6 +75,8 @@ export const PostsPanel: FC = () => {
   const {
     listPosts,
     listLoading,
+    listError,
+    listKey,
     panelListState,
     setPanelListState,
     postsPanelOpen,
@@ -296,6 +299,7 @@ export const PostsPanel: FC = () => {
           // @ts-ignore react-dnd drop ref — always registered so calendar→panel
           // works on Scheduled/Posted; canDrop gates conversion per source.
           ref={dropRef}
+          key={listKey}
           data-posts-drop="1"
           className={clsx(
             'flex min-h-0 flex-1 flex-col gap-[6px] overflow-y-auto px-[12px] pb-[14px]',
@@ -312,7 +316,8 @@ export const PostsPanel: FC = () => {
             Array.from({ length: 5 }).map((_, i) => (
               <Skeleton key={i} className="h-[76px] w-full rounded-[10px]" />
             ))}
-          {!listLoading && !listPosts.length && (
+          {!listLoading && listError && <PostListFeedback />}
+          {!listLoading && !listError && !listPosts.length && (
             <div
               data-tour="posts-empty"
               className="flex flex-1 flex-col items-center justify-center gap-[10px] px-[16px] py-[32px] text-center"
@@ -388,6 +393,7 @@ export const PostsPanel: FC = () => {
             />
           ))}
         </div>
+        {!listLoading && !listError && <PostsPaging />}
       </div>
     </>
   );

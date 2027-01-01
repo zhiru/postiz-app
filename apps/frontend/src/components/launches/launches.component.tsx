@@ -1,7 +1,7 @@
 'use client';
 
 import { PostsPanel } from '@gitroom/frontend/components/launches/posts.panel';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { sortIntegrationsByProviderImportance } from '@gitroom/frontend/components/launches/helpers/sort.integrations';
 import {
   CalendarWeekProvider,
@@ -88,7 +88,7 @@ const LaunchesSkeleton = () => {
           <Skeleton className="h-[32px] w-[118px] rounded-[9px]" />
         </div>
         {isList ? (
-          // Posts: one scrolling column of rows, no grid.
+          // Reserve the results region until the channel list is available.
           <div className="flex min-h-0 flex-1 flex-col gap-[10px]">
             {Array.from({ length: 8 }).map((_, i) => (
               <Skeleton key={i} className="h-[68px] w-full rounded-[12px]" />
@@ -126,8 +126,12 @@ const PostsPanelWhenCalendar = () => {
  * list scrolls the posts column under the toolbar (date + All/Scheduled/…).
  */
 const LaunchesMainColumn = () => {
-  const { display } = useCalendar();
+  const { display, listKey, listLayout } = useCalendar();
   const isList = display === 'list';
+  const results = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (isList && results.current) results.current.scrollTop = 0;
+  }, [isList, listKey, listLayout]);
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-[12px] bg-pqInner p-[20px] mobile:p-[12px]">
       <ReviewAskBanner />
@@ -135,6 +139,8 @@ const LaunchesMainColumn = () => {
         <Filters />
       </div>
       <div
+        ref={results}
+        data-pq={isList ? 'post-results' : undefined}
         className={clsx(
           'flex min-w-0',
           isList

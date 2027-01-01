@@ -1,5 +1,13 @@
 # UI redesign notes
 
+## 2027-01-01 · Publication cards and paging
+
+Nine new `mpl_` keys label the layout, media, keyboard action, page size,
+loading and retry states. The duplicate action has its own localized
+accessible name. The list and calendar panel share the authenticated list
+endpoint. Its optional time bounds apply before paging. No route, billing
+gate or animation loop changed.
+
 ## Editor release confirmation
 
 Four new translations describe who can approve from the editor and distinguish

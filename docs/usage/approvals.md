@@ -4,6 +4,16 @@
 
 A aprovação registra a decisão sobre uma versão da peça. Para testar, escolha uma marca de demonstração, conteúdo fictício em rascunho e um ambiente sem entrega externa.
 
+## Encontrar a peça em Publicações
+
+> Revisão em 2027-01-01T15:11:00Z
+
+Entre em **Publicações** na marca desejada. A tela abre em **Cards** com até três por linha. **Lista** agrupa as peças por data. A opção **Calendário** volta à agenda. O número sobre a capa indica quantas mídias o carrossel contém. Abra a peça para conferir todas elas.
+
+Em **Por página**, pesquise e escolha 6, 12, 24 ou 48. O valor inicial é 12 e o navegador guarda a escolha. Mude de página pelo topo ou pelo rodapé. Alterar a quantidade, o período, o estado, o canal ou a ordem volta ao início. Trocar entre cards e lista mantém o filtro e a página.
+
+Os filtros continuam disponíveis enquanto a área de resultados mostra **Carregando publicações…**. Se a consulta falhar, use **Tentar novamente**. Se vier vazia, confira a marca, o período e os canais. Abrir a peça e fechar sem editar dispensa confirmação. A visualização não altera a aprovação nem a fila.
+
 ## Pela equipe
 
 > Revisão em 2027-01-01T14:08:00Z

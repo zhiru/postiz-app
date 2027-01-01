@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import dayjs from 'dayjs';
+import { listStateForSeeAll } from './posts-window.ts';
 
 const context = readFileSync(
   fileURLToPath(new URL('./calendar.context.tsx', import.meta.url)),
@@ -30,29 +31,6 @@ const repo = readFileSync(
   'utf8',
 );
 
-/**
- * Keep in lockstep with `listStateForSeeAll` in calendar.context.tsx — the
- * source-read tests below prove See all still calls it.
- */
-function listStateForSeeAll(
-  date: dayjs.Dayjs,
-  states: Array<string | undefined> = [],
-  now: dayjs.Dayjs,
-) {
-  const unique = new Set(
-    states.filter((s): s is string => !!s).map((s) => s.toUpperCase()),
-  );
-  if (unique.size === 1) {
-    if (unique.has('PUBLISHED')) return 'published';
-    if (unique.has('DRAFT')) return 'draft';
-    if (unique.has('QUEUE')) return 'scheduled';
-  }
-  if (unique.has('PUBLISHED')) return 'published';
-  if (date.endOf('day').isBefore(now)) return 'published';
-  if (unique.has('DRAFT') && !unique.has('QUEUE')) return 'draft';
-  return 'all';
-}
-
 describe('See all opens the matching Posts tab', () => {
   const now = dayjs('2026-09-16T12:00:00');
 
@@ -75,8 +53,23 @@ describe('See all opens the matching Posts tab', () => {
     );
   });
 
+  it('includes in-flight, overdue and failed pieces when opening a day', () => {
+    for (const day of ['2026-09-15', '2026-09-16']) {
+      assert.equal(listStateForSeeAll(dayjs(day), ['QUEUE'], now), 'all');
+      assert.equal(listStateForSeeAll(dayjs(day), ['PUBLISHED', 'QUEUE'], now), 'all');
+      assert.equal(listStateForSeeAll(dayjs(day), ['ERROR'], now), 'all');
+    }
+    assert.equal(listStateForSeeAll(dayjs('2026-09-15'), ['DRAFT'], now), 'draft');
+  });
+
+  it('refreshes a saved page without replacing it with a false empty result', () => {
+    assert.match(context, /globalMutate\(isPostsSwrKey\);/);
+    assert.match(context, /settledKey !== listKey \|\| overrun/);
+    assert.match(context, /useEffect\(\(\) => setListPage\(0\), \[display\]\)/);
+  });
+
   it('wires See all and day headers through listStateForSeeAll', () => {
-    assert.match(context, /export function listStateForSeeAll/);
+    assert.match(context, /import \{ .*listStateForSeeAll.* \} from '\.\/posts-window'/);
     assert.match(context, /listStateForSeeAll\(date, states\)/);
     assert.match(context, /setListStateRaw\(nextState\)/);
     assert.match(
@@ -100,12 +93,11 @@ describe('See all opens the matching Posts tab', () => {
     assert.match(calendar, /t\('draft', 'Draft'\)/);
   });
 
-  it('falls back to the calendar cell when the list page has no rows for that day', () => {
-    assert.match(context, /listStateMatchesPost\(p\.state, listState\)/);
-    assert.doesNotMatch(
-      context,
-      /!listData &&\s*listRange\.startsWith\('day:'\)/,
-    );
+  it('sends the chosen day to the server without resurrecting cached calendar rows', () => {
+    assert.match(context, /listBounds\(filters\.display === 'list' \? listRange : 'all', currentHour\)/);
+    assert.match(context, /order: listSort,[\s\S]*?\.\.\.bounds,/);
+    assert.match(context, /keepPreviousData: false/);
+    assert.doesNotMatch(context, /postInListRange|const dayRows/);
   });
 });
 

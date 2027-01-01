@@ -36,3 +36,26 @@ describe('GetPostsListDto channel filter', () => {
     assert.equal(dto.integrations, undefined);
   });
 });
+
+describe('GET /posts/list boundaries', () => {
+  it('keeps the panel probe and accepts a UTC window and a page', () => {
+    assert.deepEqual(read({ limit: '1' }).failed, []);
+    const { dto, failed } = read({
+      from: '2027-01-01T03:00:00.000Z',
+      until: '2027-01-02T03:00:00.000Z',
+      page: '2', limit: '12',
+    });
+    assert.deepEqual(failed, []);
+    assert.equal(dto.page, 2);
+    assert.equal(dto.limit, 12);
+  });
+
+  it('rejects partial integers, unbounded pages and ambiguous or invalid dates', () => {
+    for (const page of ['-1', '5x', '0.5', '2e3', '999999999999', ['0','1']])
+      assert.deepEqual(read({ page }).failed, ['page']);
+    for (const limit of ['0', '48posts', '101', '-3', '2.5'])
+      assert.deepEqual(read({ limit }).failed, ['limit']);
+    for (const from of ['tomorrow', '2027-03-01T00:00:00', '2027-02-29T00:00:00Z', '2027-01-01'])
+      assert.deepEqual(read({ from, until: from }).failed.sort(), ['from','until']);
+  });
+});

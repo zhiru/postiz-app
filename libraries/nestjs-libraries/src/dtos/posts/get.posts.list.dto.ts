@@ -1,7 +1,9 @@
 import {
   IsOptional,
   IsString,
-  IsNumber,
+  IsInt,
+  IsISO8601,
+  Matches,
   Min,
   Max,
   IsIn,
@@ -11,23 +13,40 @@ import { Transform } from 'class-transformer';
 
 export type PostListStateFilter = 'all' | 'scheduled' | 'draft' | 'published';
 
+const integer = ({ value }: { value: unknown }) =>
+  typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+
+const utcInstant = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+
 export class GetPostsListDto {
   @IsOptional()
-  @IsNumber()
+  @IsInt()
   @Min(0)
-  @Transform(({ value }) => parseInt(value, 10))
+  @Max(21_474_835)
+  @Transform(integer)
   page?: number = 0;
 
   @IsOptional()
-  @IsNumber()
+  @IsInt()
   @Min(1)
   @Max(100)
-  @Transform(({ value }) => parseInt(value, 10))
+  @Transform(integer)
   limit?: number = 20;
 
   @IsOptional()
   @IsString()
   customer?: string;
+
+  // Half-open instants. The client knows the viewer's calendar time zone.
+  @IsOptional()
+  @Matches(utcInstant)
+  @IsISO8601({ strict: true, strictSeparator: true })
+  from?: string;
+
+  @IsOptional()
+  @Matches(utcInstant)
+  @IsISO8601({ strict: true, strictSeparator: true })
+  until?: string;
 
   // Comma-separated channel ids from the calendar's channel filter.
   @IsOptional()

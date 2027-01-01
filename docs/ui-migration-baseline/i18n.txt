@@ -1814,6 +1814,7 @@ drop_files_here_paste_or_browse
 drop_files_here_to_upload
 drop_files_to_upload
 drop_posts_here_to_move_to_drafts
+duplicate
 duplicate_post
 edit
 edit_advanced
@@ -2639,6 +2640,15 @@ mp_unavailable
 mp_unclear
 mp_waiting
 mp_zone
+mpl_cards
+mpl_failed
+mpl_loading
+mpl_media
+mpl_open
+mpl_page
+mpl_retry
+mpl_rows
+mpl_view
 ms_a_channel_is_unavailable_the_rule_was_paused
 ms_a_selected_destination_is_paused_reconnect_it_before_savin
 ms_accepted
