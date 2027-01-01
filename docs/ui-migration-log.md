@@ -1,5 +1,11 @@
 # UI redesign notes
 
+## Editor release confirmation
+
+Four new translations describe who can approve from the editor and distinguish
+immediate publication, scheduling and an outstanding separate review. The
+account and time stay in the existing confirmation. No API route was added.
+
 ## 2027-01-01 · Review participants and explicit delivery
 
 The brand rule now lists several eligible people per step. Approval and delivery

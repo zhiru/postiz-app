@@ -2360,6 +2360,9 @@ ma_add_person
 ma_all_people
 ma_any
 ma_customer
+ma_editor_intent
+ma_editor_later
+ma_editor_now
 ma_final
 ma_first_hint
 ma_future
@@ -2367,6 +2370,7 @@ ma_in_queue
 ma_inactive
 ma_internal
 ma_now
+ma_other_step
 ma_passed
 ma_pending
 ma_per_step

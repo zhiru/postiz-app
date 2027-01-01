@@ -17,6 +17,14 @@ A [lista interna](../../libraries/nestjs-libraries/src/database/prisma/posts/pil
 
 Se uma peça faltar, confira primeiro a marca, o estado **Rascunho** e o canal. A prévia aceita imagens ou um MP4 por peça. Todos os arquivos principais precisam estar disponíveis e cadastrados na mesma marca. A [revisão interna](../../libraries/nestjs-libraries/src/database/prisma/posts/pilot-reviews.service.ts) repete essa verificação ao salvar uma decisão. O [teste de regressão](../../libraries/nestjs-libraries/src/database/prisma/posts/pilot-reviews.spec.ts) cobre canais ativos, a perda de acesso à mídia e a aprovação por convite.
 
+## Aprovar pelo editor
+
+> Revisão em 2027-01-01T14:38:00Z
+
+Quando basta uma pessoa e você está na lista, abra **Publicações**, confira a marca, a conta e a peça. Escolha publicar agora ou informe uma data futura e escolha agendar. Na confirmação, **Aprovar e publicar agora** ou **Aprovar e agendar** registra sua decisão para a versão exibida e reserva o envio na mesma operação. Cancelar mantém a peça intacta. A opção de aprovar sem enviar continua em **Aprovações**.
+
+Quando há uma solicitação de aprovação ao cliente ou outra etapa obrigatória, conclua essa revisão em **Aprovações**. Alterações simultâneas da peça, da decisão ou da regra exigem nova conferência. Em caso de resposta incerta, consulte o calendário antes de repetir.
+
 ## Regra da marca
 
 > Revisão em 2027-01-01T14:08:00Z

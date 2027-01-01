@@ -1968,5 +1968,9 @@
   "ma_schedule": "Confirmar agendamento",
   "ma_send": "Confirmar publicação agora",
   "ma_signed": "O cliente já aprovou. Aguardando a aprovação final da equipe.",
-  "ma_unclear": "Não foi possível confirmar o envio. Confira o calendário antes de tentar novamente."
+  "ma_unclear": "Não foi possível confirmar o envio. Confira o calendário antes de tentar novamente.",
+  "ma_editor_intent": "Você também aprova a versão que está no editor.",
+  "ma_editor_later": "Aprovar e agendar",
+  "ma_editor_now": "Aprovar e publicar agora",
+  "ma_other_step": "Abra Aprovações para concluir a revisão exigida para esta publicação."
 }

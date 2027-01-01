@@ -600,6 +600,109 @@ async function check() {
         });
       }
       console.log('Explicit release, past slot, other assigned operator, tampering and replay rollback OK');
+      // The editor's separate confirmation approves exactly the submitted
+      // version. No delivery service or outside account is involved.
+      for (const create of [false, true]) {
+        await assert.rejects(prisma.$transaction(async (tx) => {
+          const fixture = { read: tx, atomic: (fn) => fn(tx) };
+          const queue = new StudioInstagramService(fixture);
+          const { fromRow } = require(folder + 'studio/studio-instagram.media.ts');
+          const { version } = require(folder + 'posts/review-version.ts');
+          const { reviewFields } = require(folder + 'posts/pilot-reviews.repository.ts');
+          const action = owner('main');
+          const channel = { id: 'ig-main', handle: 'brand.main' };
+          const read = async (id) => tx.post.findFirst({
+            where: { id }, select: { ...reviewFields('internal'), state: true, publishClaim: true },
+          });
+          await tx.media.update({ where: { id:'m-main' }, data: { type:'image' } });
+          await setPolicy(fixture, action, {
+            action: 'review-policy', profileId: 'main', rule: 'MANAGER',
+            reviewerId: 'reviewer', additionalReviewerIds: ['owner'], finalId: null,
+            revision: (await readPolicy(fixture, action)).revision,
+          });
+          const original = await read('p-main');
+          const hydrate = (key) => key ? read(key) : null;
+          queue.options = async (actor, id) => ({
+            channel, revision: (await hydrate(id))?.updatedAt.toISOString(),
+          });
+          const seq = create ? 0 : original.comments[0]?.reviewSequence || 0;
+          const request = {
+            ...fromRow(original), content: 'Latest version from editor',
+            confirmation: 'approve-and-publish-instagram', profile: 'main',
+            request: randomUUID(), channel,
+            when: create ? new Date(Date.now() + 86400000).toISOString() : 'now',
+            ...(!create ? {postId: original.id, revision: original.updatedAt.toISOString()} : {}),
+            policyRevision: (await readPolicy(fixture, action)).revision,
+            sequence: seq,
+          };
+          // Each refusal gets its own database savepoint so that even the
+          // rollback-only transaction can continue to the positive case.
+          const attempt = (extra, actor = action) => queue.schedule(actor, { ...request, ...extra }, async () => {});
+          const reject = async (change, actor) => {
+            await tx.$executeRawUnsafe('SAVEPOINT before_editor_check');
+            await assert.rejects(attempt(change, actor), (e) => [400,403,409].includes(e.status));
+            await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT before_editor_check');
+            await tx.$executeRawUnsafe('RELEASE SAVEPOINT before_editor_check');
+          };
+          await reject({ policyRevision: randomUUID() });
+          await reject({ sequence: seq + 1 });
+          await reject({ channel: { ...channel, handle: 'not.this.brand' } });
+          await reject({}, { ...action, userId: 'member' });
+          await reject({ confirmation: 'publish-instagram', sequence: undefined, policyRevision: undefined });
+          if (!create) {
+            await reject({ revision: new Date(1000).toISOString() });
+            await tx.post.update({
+              where:{id:original.id},data:{state:'ERROR',updatedAt:original.updatedAt},
+            });
+            await reject({});
+            await tx.post.update({
+              where:{id:original.id},data:{state:'DRAFT',updatedAt:original.updatedAt},
+            });
+            const reserved = await tx.reviewLink.create({
+              data: {
+                organizationId:'internal', studioProfileId:'main', postId:'p-main', tokenHash:randomUUID(), createdById:'owner',
+                allowApprove:true, expiresAt:new Date(Date.now()+86400000),
+              },
+            });
+            await reject({});
+            await tx.reviewLink.update({where:{id:reserved.id},data:{revokedAt:new Date()}});
+          }
+          assert.equal(await tx.post.count({where:{state:'QUEUE'}}),0);
+          const sent = await attempt({});
+          assert.equal(sent.state,'QUEUE');
+          const row = await read(sent.id);
+          assert.equal(row.state,'QUEUE');
+          assert.equal(row.content,request.content);
+          assert.equal(row.comments[0].kind, 'APPROVAL');
+          assert.equal(row.comments[0].userId, 'owner');
+          assert.equal(row.comments[0].reviewVersion, version(row));
+          assert.equal(row.comments[0].reviewSequence, seq + 1);
+          assert.equal(row.brandReviewPlan.stage, 'SCHEDULED');
+          assert.equal(row.brandReviewPlan.sequence, seq + 1);
+          assert.equal(row.brandReviewPlan.revision, request.policyRevision);
+          assert.equal(row.brandReviewPlan.operatorId, 'owner');
+          assert.equal(row.brandReviewPlan.binding, require(folder + 'posts/review-version.ts').binding(row));
+          assert.equal(+row.brandReviewPlan.slot,+row.publishDate);
+          await reject({});
+          if (create) {
+            // A pending reservation can move without creating a second post.
+            const move = {
+              postId: row.id, revision: row.updatedAt.toISOString(), request: randomUUID(),
+              sequence: row.comments[0].reviewSequence, when: new Date(Date.now()+172800000).toISOString(),
+            };
+            const moved = await attempt(move);
+            assert.equal(moved.id, row.id);
+            const latest = await read(row.id);
+            assert.equal(latest.publishDate.toISOString(), move.when);
+            assert.equal(latest.brandReviewPlan.sequence, move.sequence + 1);
+            assert.equal(latest.comments[0].reviewVersion, version(latest));
+            assert.equal(latest.comments[1].reviewVersion, row.comments[0].reviewVersion);
+          }
+          assert.equal(await tx.post.count({where:{state:'QUEUE'}}),1);
+          throw done;
+        },{timeout:12000}), e => { if(e!==done) throw e;return true; });
+      }
+      console.log('Explicit editor approval: new and existing, tampering, client gate and duplicate refusal OK');
     } finally {
       process.env.MALI_APPROVAL_AUTOSCHEDULE = 'false';
       process.env.MALI_INSTAGRAM_DELIVERY = 'false';

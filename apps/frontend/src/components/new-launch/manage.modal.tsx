@@ -181,6 +181,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
   const copilotThread = useComposerThread();
   const { automations } = useVariables();
   const [loading, setLoading] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const [postNowOpen, setPostNowOpen] = useState(false);
   const [notifyOnPublish, setNotifyOnPublish] = useState(() =>
     postWantsPublishNotice(existingData.settings)
@@ -389,7 +390,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
     composerSnapshot(useLaunchStore.getState(), notifyOnPublish)
   );
   const askClose = useCallback(async () => {
-    if (!activateExitButton || dummy) {
+    if (!activateExitButton || dummy || publishing) {
       return;
     }
 
@@ -412,7 +413,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
       }
       closeComposer();
     }
-  }, [activateExitButton, dummy, customClose, closeComposer, t, initialPost, notifyOnPublish]);
+  }, [activateExitButton, dummy, customClose, closeComposer, t, initialPost, notifyOnPublish, publishing]);
   useModalDismiss(askClose);
 
   const deletePost = useCallback(async () => {
@@ -1022,6 +1023,12 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
         agreedNow = true;
       }
 
+      // The separate confirmation approves this snapshot. Do not allow
+      // a second edit or dismissal underneath validation or submission.
+      setPublishing(
+        process.env.NEXT_PUBLIC_MALI_PRODUCTION === 'true' &&
+        !dummy && !addEditSets && type !== 'draft'
+      );
       setLoading(true);
 
       // Backstop for everything below. `schedule` is wired straight to onClick,
@@ -1538,6 +1545,8 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
           t('something_went_wrong', 'Something went wrong'),
           'warning'
         );
+      } finally {
+        setPublishing(false);
       }
     },
     [
@@ -1570,6 +1579,8 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
     <StudioRailProvider rail={studioRail} setRail={setRail}>
     <div
       id="add-edit-modal"
+      inert={publishing || undefined}
+      aria-busy={publishing}
       data-pq="composer"
       data-pq-composer-max={maximized ? '1' : '0'}
       data-pq-composer-empty={hasChannels ? '0' : '1'}

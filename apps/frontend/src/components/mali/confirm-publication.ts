@@ -120,8 +120,19 @@ export async function confirmStudioPublication({
     return;
   }
 
-  if (options.requiresReview && !postId) {
+  const direct = options.editorApproval;
+  if (options.requiresReview && !direct && !postId) {
     warn(t('mb_save_before', 'Save this as a draft and request approval for this brand first.'));
+    return;
+  }
+
+  if (options.requiresReview && !direct && !options.reviewDate) {
+    warn(
+      t(
+        'ma_other_step',
+        'Open Approvals to complete the review required for this post.',
+      ),
+    );
     return;
   }
 
@@ -162,8 +173,15 @@ export async function confirmStudioPublication({
         }),
       );
   const ok = await deleteDialog(
-    question.replace('{account}', destination),
-    agreedNow ? t('post_now', 'Post now') : t('schedule', 'Schedule'),
+    question.replace('{account}', destination) +
+      (direct
+        ? ' ' + t('ma_editor_intent', 'This also approves the version shown in the editor.')
+        : ''),
+    direct
+      ? agreedNow
+        ? t('ma_editor_now', 'Approve and publish now')
+        : t('ma_editor_later', 'Approve and schedule')
+      : agreedNow ? t('post_now', 'Post now') : t('schedule', 'Schedule'),
     format,
     t('cancel', 'Cancel'),
     false,
@@ -176,7 +194,13 @@ export async function confirmStudioPublication({
     profile,
     body: JSON.stringify({
       request: request.current,
-      confirmation: 'publish-instagram',
+      ...(direct
+        ? {
+            confirmation: 'approve-and-publish-instagram',
+            policyRevision: direct.policyRevision,
+            sequence: direct.sequence,
+          }
+        : { confirmation: 'publish-instagram' }),
       profile,
       channel: options.channel,
       postId,

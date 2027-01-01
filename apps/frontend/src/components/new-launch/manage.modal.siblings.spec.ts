@@ -146,6 +146,21 @@ describe('composer: closing and the customer selector', () => {
   });
 });
 
+describe('composer: confirming the exact version', () => {
+  it('keeps the snapshot stable and unlocks on failure or cancel', () => {
+    const lock = manage.indexOf('setPublishing(');
+    const snapshot = manage.indexOf('await ref.current?.getAllValues');
+    const confirmation = manage.indexOf('await confirmStudioPublication(');
+    const send = manage.indexOf("await fetch('/studio/instagram'");
+    const unlock = manage.indexOf('setPublishing(false)');
+    assert.ok(lock > 0 && lock < snapshot && snapshot < confirmation);
+    assert.ok(confirmation < send && send < unlock);
+    assert.match(manage, /inert=\{publishing \|\| undefined\}/);
+    assert.match(manage, /const askClose[^]*?\|\| publishing\) \{\s*return;/);
+    assert.match(manage, /finally \{\s*setPublishing\(false\)/);
+  });
+});
+
 describe('composer: a new post or a draft whose time has passed', () => {
   it('asks Post now or Cancel before it goes out at once', () => {
     const ask = manage.slice(

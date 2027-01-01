@@ -15,8 +15,11 @@ import type { PostsService } from '../posts/posts.service';
 import { z } from 'zod';
 import { Prisma, Post } from '../generated/client';
 import { PilotDraft, reviewFields } from '../posts/pilot-reviews.repository';
-import { binding, sameEdition, version } from '../posts/review-version';
-import { automaticReviews, clientSigned, currentPlan, policyFor, reviewStatus, verifyParticipants, type Receipt } from '../posts/brand-review';
+import { binding, edition, sameEdition, version } from '../posts/review-version';
+import {
+  automaticReviews, canApproveInEditor, clientSigned, currentPlan, eligible,
+  policyFor, reviewStatus, verifyParticipants, type Receipt,
+} from '../posts/brand-review';
 import {
   ActorScope,
   brand,
@@ -31,6 +34,7 @@ import {
 } from './studio-story.service';
 import {
   approvedSubmission,
+  editorSubmission,
   describe,
   fromRow,
   key,
@@ -185,6 +189,12 @@ function duplicateOf(
     return false;
   }
 }
+// Direct confirmation must not turn a retry, a failed delivery, or
+// another worker's active reservation into an immediate second send.
+function allowsEditorDecision(p: Pick<Post, 'state' | 'publishClaim'>) {
+  return (p.state === 'DRAFT' && !p.publishClaim) ||
+    (p.state === 'QUEUE' && !!p.publishClaim?.startsWith(pending));
+}
 function matchApproval(
   p: PilotDraft & { reviewLinks: { id: string; allowApprove: boolean }[] },
   b: Submission,
@@ -310,8 +320,14 @@ export class StudioInstagramService implements OnModuleInit, OnModuleDestroy {
     });
     if (row?.profile?.toLowerCase() !== channel.handle)
       throw new ForbiddenException();
+    const policy = await this.store.read.brandReviewPolicy.findFirst({
+      where: brand(s),
+    });
     let revision: string | undefined;
     let reviewDate: string | undefined;
+    let sequence = 0;
+    let clientRequested = false;
+    let editable = !postId;
     if (postId !== undefined) {
       if (!key.safeParse(postId).success) throw checkEditor();
       const old = await this.store.read.post.findFirst({
@@ -323,42 +339,52 @@ export class StudioInstagramService implements OnModuleInit, OnModuleDestroy {
           state: { in: ['DRAFT', 'QUEUE', 'ERROR'] },
         },
         select: {
+          state: true,
           updatedAt: true,
           publishClaim: true,
           publishDate: true,
+          brandReviewPlan: { select: { reviewLinkId: true } },
           reviewLinks: {
             where: { revokedAt: null, allowApprove: true },
             select: { id: true },
             take: 1,
           },
           comments: {
-            where: {
-              deletedAt: null,
-              reviewSequence: { not: null },
-              kind: { not: 'COMMENT' },
-            },
-            select: { id: true },
+            where: { organizationId: s.organizationId, deletedAt: null, reviewSequence: { not: null } },
+            select: { reviewSequence: true },
+            orderBy: { reviewSequence: 'desc' },
             take: 1,
+          },
+          _count: {
+            select: {
+              comments: { where: {
+                organizationId: s.organizationId, deletedAt: null,
+                reviewSequence: { not: null }, kind: { not: 'COMMENT' },
+              } },
+            },
           },
         },
       });
       if (!old || (old.publishClaim && !old.publishClaim.startsWith(pending)))
         throw changed();
+      editable = allowsEditorDecision(old);
       revision = old.updatedAt.toISOString();
-      if (old.reviewLinks.length || old.comments.length)
+      clientRequested = old.reviewLinks.length > 0 || !!old.brandReviewPlan?.reviewLinkId;
+      sequence = old.comments[0]?.reviewSequence ?? 0;
+      if (clientRequested || old._count.comments)
         reviewDate = old.publishDate.toISOString();
     }
-    const policy = postId ? null : await this.store.read.brandReviewPolicy.findUnique({
-      where: { profileId: s.profileId },
-      select: { rule: true },
-    });
+    const editorApproval = editable && policy && canApproveInEditor(policy, s.userId, clientRequested)
+      ? { policyRevision: policy.revision, sequence }
+      : undefined;
     return {
       ...(policy && policy.rule !== 'MANUAL' ? { requiresReview: true } : {}),
+      ...(editorApproval ? { editorApproval } : {}),
       profileId: s.profileId,
       brand: profile.name,
       channel,
       revision,
-      reviewDate,
+      reviewDate: editorApproval ? undefined : reviewDate,
     };
   }
 
@@ -425,9 +451,18 @@ export class StudioInstagramService implements OnModuleInit, OnModuleDestroy {
         confirmation: 'publish-instagram',
       };
     }
-    const parsed = submission.safeParse(raw);
+    const parsed = z.discriminatedUnion('confirmation', [submission, editorSubmission]).safeParse(raw);
     if (!parsed.success) throw checkEditor();
-    const b = parsed.data;
+    let b: Submission;
+    let editor: { policyRevision: string; sequence: number } | undefined;
+    if (parsed.data.confirmation === 'approve-and-publish-instagram') {
+      if (receipt) throw new ForbiddenException();
+      const { policyRevision, sequence, ...body } = parsed.data;
+      editor = { policyRevision, sequence };
+      b = { ...body, confirmation: 'publish-instagram' };
+    } else {
+      b = parsed.data;
+    }
     if (b.profile !== s.profileId) throw new ForbiddenException();
     if (receipt && (!automaticReviews() || !b.postId || b.postId !== receipt.postId || b.when === 'now' ||
       receipt.scope.profileId !== s.profileId || receipt.scope.organizationId !== s.organizationId)) throw review();
@@ -530,9 +565,12 @@ export class StudioInstagramService implements OnModuleInit, OnModuleDestroy {
             release.version !== version(p) || release.policyRevision !== status.revision ||
             release.sequence !== p.comments[0]?.reviewSequence ||
             (release.when === 'now' ? !status.canRetime : +date <= Date.now() + 60000))) throw review();
-        matchApproval(p, b, status?.canRetime ? p.publishDate : date);
-        if (rule && p.state !== 'DRAFT') throw review();
-        if (rule) {
+        if (!editor) matchApproval(p, b, status?.canRetime ? p.publishDate : date);
+        if (rule && !editor && p.state !== 'DRAFT') throw review();
+        if (editor) {
+          // A reschedule can only replace a reservation that is still pending.
+          if (!rule || !allowsEditorDecision(p)) throw review();
+        } else if (rule) {
           const plan = currentPlan(p, rule);
           const decision = p.comments.find(c => c.kind !== 'COMMENT');
           if (!plan || !decision || decision.kind !== 'APPROVAL' || decision.simulatedFor ||
@@ -562,15 +600,59 @@ export class StudioInstagramService implements OnModuleInit, OnModuleDestroy {
           data,
         });
       } else {
-        // The editor can submit a new item without a draft. A managed brand
-        // must always enter via the reviewed, version-bound draft path.
+        // Without an existing draft, managed brands require an explicit
+        // editor decision. Validate it against the stored version below.
         const policy = await tx.brandReviewPolicy.findUnique({
           where: { profileId: s.profileId },
           select: { rule: true },
         });
-        if (receipt || (policy && policy.rule !== 'MANUAL')) throw review();
+        if (receipt || (!editor && policy && policy.rule !== 'MANUAL')) throw review();
+        if (editor && await tx.post.findUnique({ where: { id }, select: { id: true } })) throw changed();
         await tx.post.create({
           data: { id, ...data, group: randomUUID(), creationMethod: 'WEB' },
+        });
+      }
+      if (editor) {
+        // Read our own write in this serializable transaction, including the
+        // exact stored media and caption. A failed decision rolls it all back.
+        const stored = await tx.post.findFirst({
+          where: { id, ...where, publishClaim: data.publishClaim, state: 'QUEUE' },
+          select: reviewState(s.organizationId),
+        });
+        const rule = stored && policyFor(stored);
+        if (!stored || !rule || rule.revision !== editor.policyRevision ||
+            (stored.comments[0]?.reviewSequence ?? 0) !== editor.sequence ||
+            !canApproveInEditor(rule, s.userId, stored.reviewLinks.some(l => l.allowApprove) ||
+              !!stored.brandReviewPlan?.reviewLinkId) ||
+            !await tx.profileMember.findFirst({
+              where: { ...eligible(s), userId: s.userId }, select: { id: true },
+            })) throw review();
+        const sequence = editor.sequence + 1;
+        const rev = edition(stored) + (stored.comments.length ? 1 : 0);
+        const decision = await tx.comments.create({
+          data: {
+            organizationId: s.organizationId, userId: s.userId, postId: id,
+            reviewSequence: sequence, reviewEdition: rev, reviewVersion: version(stored, rev),
+            kind: 'APPROVAL', content: 'Aprovação confirmada no editor.',
+          },
+          select: reviewFields(s.organizationId).comments.select,
+        });
+        const approved = { ...stored, comments: [decision, ...stored.comments] };
+        const plan = {
+          ...brand(s), postId: id, revision: rule.revision,
+          operatorId: s.userId, firstReviewerId: s.userId, reviewLinkId: null,
+          route: 'MANAGER' as const, stage: 'SCHEDULED' as const,
+          binding: binding(approved), sequence, slot: date,
+        };
+        await tx.brandReviewPlan.upsert({
+          where: { postId: id, ...brand(s) }, create: plan, update: plan,
+        });
+        await tx.post.update({
+          where: { id, ...where, publishClaim: data.publishClaim },
+          data: {
+            publishClaim: claim + ':' + reviewStamp(approved) + ':' + creative(job),
+            updatedAt: stored.updatedAt,
+          },
         });
       }
       if (b.tags) {

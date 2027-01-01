@@ -99,6 +99,17 @@ export function assignedPublisher(policy: BrandReviewPolicy, userId: string) {
   return (policy.rule === 'OWNER' ? finals(policy) : reviewers(policy)).includes(userId);
 }
 
+// No administrator shortcut. In a one-step team the explicit editor
+// confirmation can be the decision. A guest request keeps its own workflow.
+export function canApproveInEditor(
+  rule: BrandReviewPolicy | null | undefined,
+  userId: string,
+  clientRequested: boolean,
+) {
+  return !!rule && rule.rule === 'MANAGER' && !clientRequested &&
+    assignedPublisher(rule, userId);
+}
+
 // Recheck the people who actually approved. An inactive alternate can't sign
 // and doesn't invalidate a different, still-authorized person's decision.
 export async function verifyParticipants(

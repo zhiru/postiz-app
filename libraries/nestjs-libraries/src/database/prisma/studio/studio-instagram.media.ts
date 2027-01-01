@@ -74,6 +74,13 @@ export const submission = z.strictObject({
 });
 export type Submission = z.infer<typeof submission>;
 
+// A normal publish request cannot implicitly approve a managed post.
+export const editorSubmission = submission.extend({
+  confirmation: z.literal('approve-and-publish-instagram'),
+  policyRevision: z.uuid(),
+  sequence: z.number().int().nonnegative(),
+});
+
 // From Approvals the caller can choose a time, never supply a new creative.
 export const approvedSubmission = submission.pick({
   profile: true, request: true, channel: true, when: true,
