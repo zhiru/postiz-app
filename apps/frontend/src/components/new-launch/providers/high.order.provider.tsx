@@ -10,6 +10,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { cloneDeep, isEqual } from 'lodash';
 import { useForm, useWatch, FormProvider } from 'react-hook-form';
 import { IsOptional } from 'class-validator';
 import { classValidatorResolver } from '@hookform/resolvers/class-validator';
@@ -65,8 +66,11 @@ export const withProvider = function <T extends object>(params: {
   imageOrientation?: ImageOrientation;
   inlineImages?: boolean | ((values: any) => boolean);
   stripLinks?: boolean | ((values: any) => boolean);
+  /** Ignore defaults registered lazily by the controls of this provider. */
+  settingsForComparison?: (values: Record<string, unknown>) => unknown;
 }) {
   const {
+    settingsForComparison = (values) => values,
     postComment,
     SettingsComponent,
     CustomPreviewComponent,
@@ -347,12 +351,22 @@ export const withProvider = function <T extends object>(params: {
       setStripLinks(props.id, stripLinks);
     }, [props.id, stripLinks, setStripLinks]);
 
+    // Capture registered defaults after the settings form has mounted.
+    // Several providers use setValue without shouldDirty, so compare values.
+    const initialSettings = useRef<unknown>(null);
+    useEffect(() => {
+      initialSettings.current ??= cloneDeep(settingsForComparison(form.getValues()));
+    }, [form]);
+
     useImperativeHandle(
       ref,
       () => ({
         // manage.modal focus(id, 'fix'|'preview') reads these on the handle.
         // They used to live only on isValid()'s return, so validation toasts
         // never actually switched the editor to the failing channel.
+        settingsChanged: () =>
+          !!initialSettings.current &&
+          !isEqual(initialSettings.current, settingsForComparison(form.getValues())),
         fix: fixChannel,
         preview: revealChannel,
         isValid: async () => {

@@ -1,5 +1,18 @@
 # UI redesign notes
 
+## 2027-01-01 · Review participants and explicit delivery
+
+The brand rule now lists several eligible people per step. Approval and delivery
+remain separate when automatic scheduling is paused. The existing Instagram
+endpoint accepts a version-bound manual confirmation. The composer uses the
+same unsaved-change check for its close control and Escape. Navigation alone
+does not discard data.
+
+The translation inventory replaces four single-person prompts with 22 keys
+for the participant list, optional customer-first review, status and manual
+delivery. English and both Portuguese catalogs include these additions.
+The endpoint, route, gate and animation inventories stay unchanged.
+
 PostQueen’s frontend visual redesign uses a local handoff under
 `design/handoff/` (gitignored — unreleased design material). If that folder is
 missing from your checkout, ask the maintainers rather than guessing.

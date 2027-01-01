@@ -17,6 +17,7 @@ import { SelectCurrent } from '@gitroom/frontend/components/new-launch/select.cu
 import { ShowAllProviders } from '@gitroom/frontend/components/new-launch/providers/show.all.providers';
 import { useExistingData } from '@gitroom/frontend/components/launches/helpers/use.existing.data';
 import { usePostErrorText } from '@gitroom/frontend/components/launches/helpers/use.post.error.text';
+import { composerSnapshot, hasComposerChanges } from './composer-changes';
 import { useLaunchStore } from '@gitroom/frontend/components/new-launch/store';
 import { ComposeWhen } from '@gitroom/frontend/components/new-launch/compose.when';
 import { ComposeNotify } from '@gitroom/frontend/components/new-launch/compose.notify';
@@ -39,6 +40,7 @@ import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
 import {
   ModalFormActions,
+  useModalDismiss,
   useModals,
 } from '@gitroom/frontend/components/layout/new-modal';
 import { channelNameWithHandle } from '@gitroom/frontend/components/channels/channel-handle';
@@ -383,14 +385,17 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
     [integrations]
   );
 
+  const [initialPost] = useState(() =>
+    composerSnapshot(useLaunchStore.getState(), notifyOnPublish)
+  );
   const askClose = useCallback(async () => {
     if (!activateExitButton || dummy) {
       return;
     }
 
-    // Asked every time, an empty composer too, as upstream does.
     if (
-      await deleteDialog(
+      !hasComposerChanges(initialPost, useLaunchStore.getState(), notifyOnPublish) ||
+      (await deleteDialog(
         t(
           'are_you_sure_you_want_to_close_this_modal_all_data_will_be_lost',
           'Are you sure you want to close this modal? (all data will be lost)'
@@ -399,7 +404,7 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
         undefined,
         undefined,
         false
-      )
+      ))
     ) {
       if (customClose) {
         customClose();
@@ -407,7 +412,8 @@ export const ManageModal: FC<AddEditModalProps> = (props) => {
       }
       closeComposer();
     }
-  }, [activateExitButton, dummy, customClose, closeComposer, t]);
+  }, [activateExitButton, dummy, customClose, closeComposer, t, initialPost, notifyOnPublish]);
+  useModalDismiss(askClose);
 
   const deletePost = useCallback(async () => {
     setLoading(true);

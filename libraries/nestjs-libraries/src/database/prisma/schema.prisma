@@ -2662,6 +2662,9 @@ model BrandReviewPolicy {
   rule           BrandReviewRule
   reviewerId     String?
   finalId        String?
+  additionalReviewerIds String[] @default([])
+  additionalFinalIds    String[] @default([])
+  clientFirst    Boolean         @default(false)
   revision       String          @default(uuid())
   updatedBy      String
   updatedAt      DateTime        @updatedAt
@@ -2681,6 +2684,7 @@ model BrandReviewPlan {
   stage          BrandReviewStage
   sequence       Int
   operatorId     String?
+  firstReviewerId String?
   reviewLinkId   String?
   slot           DateTime
   updatedAt      DateTime         @updatedAt

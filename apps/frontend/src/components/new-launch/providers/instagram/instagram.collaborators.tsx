@@ -1,5 +1,6 @@
 'use client';
 
+import { instagramSettings } from './instagram.settings';
 import {
   PostComment,
   withProvider,
@@ -134,6 +135,7 @@ export default withProvider<InstagramDto>({
   postComment: PostComment.COMMENT,
   minimumCharacters: [],
   SettingsComponent: InstagramCollaborators,
+  settingsForComparison: instagramSettings,
   CustomPreviewComponent: InstagramPreview,
   dto: InstagramDto,
   maximumCharacters: 2200,

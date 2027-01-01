@@ -535,6 +535,71 @@ async function check() {
         },
       );
       console.log('Single future reservation, no replay, full rollback OK');
+      process.env.MALI_APPROVAL_AUTOSCHEDULE = 'false';
+      for (const when of ['now', new Date(Date.now() + 86400000).toISOString()]) {
+        await assert.rejects(prisma.$transaction(async (tx) => {
+          const fixture = { read: tx, atomic: (fn) => fn(tx) };
+          const unit = new PilotReviewsService(
+            new PilotReviewsRepository({ model: tx }, { model: { $transaction: fixture.atomic } }),
+          );
+          const queue = new StudioInstagramService(fixture);
+          const channel = { id: 'ig-main', handle: 'brand.main' };
+          const row = () => tx.post.findUnique({ where: { id: 'p-main' } });
+          queue.options = async () => ({ channel, revision: (await row()).updatedAt.toISOString() });
+          const action = owner('main');
+          await setPolicy(fixture, action, {
+            action: 'review-policy', profileId: 'main', rule: 'MANAGER',
+            reviewerId: 'reviewer', additionalReviewerIds: ['owner'], finalId: null,
+            revision: (await readPolicy(fixture, action)).revision,
+          });
+          const list = async () => (await unit.list('internal', 'main', 'owner', 'OWNER', 'owner')).posts[0];
+          await tx.post.update({ where: { id:'p-main' }, data: { publishDate: new Date(1000) } });
+          await tx.media.update({ where: { id:'m-main' }, data: { type:'image' } });
+          const item = await list();
+          assert.equal(item.workflow.canApprove, true);
+          const reviewed = await unit.decide('internal', 'main', 'reviewer', 'MANAGER', item.id, {
+            kind: 'APPROVAL', version: item.version, sequence: item.sequence,
+            policyRevision: item.workflow.revision, confirmSchedule: false,
+          });
+          assert.equal(reviewed.event, undefined);
+          const approved = await list();
+          assert.equal(approved.workflow.stage, 'EXPIRED');
+          assert(approved.workflow.canRetime && approved.workflow.canRelease);
+          assert.deepEqual(approved.target, channel);
+          assert.equal((await row()).state, 'DRAFT');
+          const payload = {
+            profile: 'main', postId: item.id, version: approved.version,
+            policyRevision: approved.workflow.revision, sequence: approved.sequence, channel,
+            request: randomUUID(), confirmation: 'release-approved-instagram', when,
+          };
+          const submit = (changes = {}, actor = action, validate = async () => {}) =>
+            queue.schedule(actor, { ...payload, ...changes }, validate);
+          for (const bad of [
+            { profile: 'one' }, { content: 'changed' }, { sequence: item.sequence },
+            { channel: { ...channel, handle: 'wrong' } }, { policyRevision: randomUUID() },
+            { when: new Date(1000).toISOString() }, { version: 'a'.repeat(64) },
+            { when: new Date(Date.now() + 30000).toISOString() },
+          ]) await assert.rejects(submit(bad), e => [400,403,409].includes(e.status));
+          await assert.rejects(submit({}, { ...action, userId:'member' }), { status:409 });
+          assert.equal((await row()).publishClaim, null);
+          const before = Date.now();
+          const receipt = await submit();
+          const held = await row();
+          assert.equal(receipt.state, 'QUEUE');
+          assert.equal(held.state, 'QUEUE');
+          assert(held.publishClaim.startsWith('ig1:pending:owner:'));
+          assert(when === 'now' ? +held.publishDate >= before && +held.publishDate <= Date.now()
+            : +held.publishDate === Date.parse(when));
+          assert.equal(+(await tx.brandReviewPlan.findUnique({where:{postId:item.id}})).slot, +held.publishDate);
+          await assert.rejects(submit(), { status:409 });
+          assert.equal(await tx.post.count({ where: { state: 'QUEUE' } }), 1);
+          throw done;
+        }, { timeout: 12000 }), e => {
+          if (e !== done) throw e;
+          return true;
+        });
+      }
+      console.log('Explicit release, past slot, other assigned operator, tampering and replay rollback OK');
     } finally {
       process.env.MALI_APPROVAL_AUTOSCHEDULE = 'false';
       process.env.MALI_INSTAGRAM_DELIVERY = 'false';
@@ -565,6 +630,84 @@ async function check() {
     await approve('one', 'reviewer');
     assert.equal((await draft('one')).workflow.stage, 'HELD');
     console.log('Obsolete approval reset and expired client request revocation OK');
+
+    const configure = async (id, options) =>
+      setPolicy(store, owner(id), {
+        action: 'review-policy', profileId: id, rule: 'MANAGER',
+        revision: (await readPolicy(store, owner(id))).revision,
+        reviewerId: 'reviewer', finalId: null,
+        additionalReviewerIds: [], additionalFinalIds: [], clientFirst: false,
+        ...options,
+      });
+    for (const bad of [
+      { additionalReviewerIds: ['owner', 'owner'] },
+      { additionalReviewerIds: ['reviewer'] },
+      { additionalReviewerIds: ['outside'] },
+      { rule: 'OWNER', finalId: 'owner', additionalReviewerIds: ['owner'] },
+      { rule: 'OWNER', finalId: 'owner', clientFirst: true },
+      { rule: 'MANUAL', reviewerId: null, additionalReviewerIds: ['owner'] },
+      { additionalFinalIds: ['owner'] },
+    ]) await assert.rejects(configure('main', bad), { status: 403 });
+    await assert.rejects(configure('one', { additionalReviewerIds: ['member'] }), { status: 403 });
+    await configure('main', { rule: 'OWNER', finalId: 'owner', additionalFinalIds: ['member'] });
+    await approve('main', 'reviewer');
+    assert((await draft('main', 'owner')).workflow.canApprove);
+    assert((await draft('main', 'member')).workflow.canApprove);
+    await approve('main', 'member');
+    assert.equal((await draft('main', 'member')).workflow.stage, 'HELD');
+    assert(!(await draft('main', 'reviewer')).workflow.canRelease);
+    await configure('main', { additionalReviewerIds: ['owner'] });
+    const both = await readPolicy(store, owner('main'));
+    assert.deepEqual(both.additionalReviewerIds, ['owner']);
+    await assert.rejects(changeRule('main', 'MANAGER'), { status: 409 });
+    assert((await draft('main', 'owner')).workflow.canApprove);
+    assert((await draft('main', 'reviewer')).workflow.canApprove);
+    await approve('main', 'owner');
+    assert.equal((await draft('main')).workflow.stage, 'HELD');
+    assert((await draft('main', 'reviewer')).workflow.canRelease);
+    assert(!(await draft('main', 'member')).workflow.canRelease);
+    await assert.rejects(approve('main', 'reviewer'), { status: 409 });
+    await approve('main', 'owner', { kind: 'CHANGE_REQUEST', comment: 'Update it' });
+    await approve('main', 'reviewer');
+    assert.equal((await draft('main', 'owner')).workflow.canRetime, true);
+    console.log('Either assigned reviewer, stale single-select client and denied outsiders OK');
+
+    await configure('one', { clientFirst: true });
+    await assert.rejects(approve('one', 'owner'), { status: 403 });
+    const feedback = await links.manage(owner('one'), { ...issue, approve: false });
+    assert((await draft('one')).workflow.canApprove);
+    await approve('one', 'reviewer');
+    await assert.rejects(links.manage(owner('one'), issue), { status: 409 });
+    await approve('one', 'reviewer', { kind: 'CHANGE_REQUEST', comment: 'Client input' });
+    const invited = await links.manage(owner('one'), issue);
+    const guestFirst = (who, sequence, extra = {}) => links.guest({
+      id: who.id, code: who.code, action: 'respond', kind: 'APPROVAL',
+      name: 'QA', email: 'qa@test.invalid', note: '', sequence, ...extra,
+    });
+    const waiting = await draft('one');
+    assert(!waiting.workflow.canApprove);
+    await assert.rejects(approve('one', 'reviewer'), { status: 409 });
+    await assert.rejects(guestFirst(feedback, waiting.sequence));
+    await assert.rejects(guestFirst(invited, waiting.sequence, { confirmSchedule: true }), { status: 409 });
+    assert.equal((await guestFirst(invited, waiting.sequence)).event, undefined);
+    const final = await draft('one');
+    assert.equal(final.workflow.stage, 'WAITING_OWNER');
+    assert.equal(final.decision, 'PENDING');
+    assert(final.workflow.canApprove && !final.workflow.canRelease);
+    assert(!(await draft('one', 'owner')).workflow.canApprove);
+    await assert.rejects(approve('one', 'owner'), { status: 403 });
+    await assert.rejects(guestFirst(invited, final.sequence), { status: 409 });
+    await links.manage(owner('one'), { action: 'revoke', postId: client.id, linkId: invited.id });
+    await assert.rejects(approve('one', 'reviewer'));
+    const reissued = await links.manage(owner('one'), issue);
+    await guestFirst(reissued, final.sequence);
+    await approve('one', 'reviewer');
+    assert.equal((await draft('one')).workflow.stage, 'HELD');
+    assert((await draft('one')).workflow.canRelease);
+    assert(!(await draft('one')).workflow.canRetime);
+    assert(!(await draft('one', 'owner')).workflow.canRelease);
+    assert.equal(await prisma.post.count({ where: { state: 'QUEUE' } }), 0);
+    console.log('Optional client first, revoked consent, comments-only and required internal final OK');
     assert.equal(await prisma.flow.count({ where: { status: 'PAUSED' } }), 1);
     console.log(
       'Assigned approval, dual control, client gate, per-piece choice, stale and expired decisions OK',

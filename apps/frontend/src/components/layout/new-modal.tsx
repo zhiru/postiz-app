@@ -71,6 +71,21 @@ const useModalStore = create<State>((set) => ({
 
 const CurrentModalContext = createContext({ id: '' });
 
+type Dismiss = () => void;
+const ModalDismiss = createContext<React.RefObject<Dismiss | null> | null>(null);
+
+// Layout-free editors own their close controls. Use that same guard for Escape.
+export function useModalDismiss(dismiss: Dismiss) {
+  const handler = useContext(ModalDismiss);
+  React.useLayoutEffect(() => {
+    if (!handler) return;
+    handler.current = dismiss;
+    return () => {
+      handler.current = null;
+    };
+  }, [handler, dismiss]);
+}
+
 interface ModalManagerInterface extends ModalManagerStoreInterface {
   closeCurrent(): void;
 }
@@ -128,8 +143,10 @@ export const Component: FC<{
   const { touch } = useViewport();
   const decision = useDecisionModal();
   const edgeToEdge = touch || !!modal.fullScreen;
+  const dismiss = React.useRef<Dismiss | null>(null);
   const closeModalFunction = useCallback(async () => {
-    if (modal.askClose) {
+    if (dismiss.current) return dismiss.current();
+    if (modal.askClose && modal.id !== 'add-edit-modal') {
       const open = await decision.open({
         description: t(
           'are_you_sure_you_want_to_close_this_modal_all_data_will_be_lost',
@@ -153,14 +170,19 @@ export const Component: FC<{
       : modal.children;
   }, [modal, closeModalFunction]);
 
+  const isComposer = modal.id === 'add-edit-modal';
   useHotkeys(
     'Escape',
-    () => {
-      if (isLast) {
-        closeModalFunction();
-      }
+    (event) => {
+      if (!isLast || event.isComposing || event.repeat) return;
+      // ProseMirror prevents the default even when no menu is open. The
+      // mentions menu consumes its own Escape before it gets here.
+      if (event.defaultPrevented && isComposer &&
+          !(event.target instanceof Element && event.target.closest('.ProseMirror'))) return;
+      closeModalFunction();
     },
-    [isLast, closeModalFunction]
+    { enableOnContentEditable: isComposer, enableOnFormTags: isComposer },
+    [isLast, isComposer, closeModalFunction]
   );
 
   if (modal.removeLayout) {
@@ -169,7 +191,6 @@ export const Component: FC<{
     // strip of overlay on phones — not native, and not the max-w-[1400px]
     // classNames intended. Composer: phones/tablets fill the viewport;
     // desktop is a centered card the composer can maximize from inside.
-    const isComposer = modal.id === 'add-edit-modal';
     const composerDesktop = isComposer && !touch;
     const fillViewport =
       (isComposer && touch) || (!isComposer && !!modal.fullScreen);
@@ -213,9 +234,9 @@ export const Component: FC<{
                 !composerDesktop &&
                 !fillViewport && { style: { width: modal.size } })}
             >
-              {typeof modal.children === 'function'
-                ? modal.children(closeModalFunction)
-                : modal.children}
+              <ModalDismiss.Provider value={dismiss}>
+                {RenderComponent}
+              </ModalDismiss.Provider>
             </div>
           </div>
         </div>
@@ -500,6 +521,7 @@ export const DecisionModal: FC<{
         {!onlyApprove && (
           <button
             type="button"
+            autoFocus
             onClick={() => resolution(false)}
             className="min-h-[44px] min-w-[112px] h-[46px] px-[24px] rounded-[12px] border-0 bg-pqBtnSimple text-[14.5px] font-[600] text-pqText cursor-pointer transition-shadow hover:shadow-[inset_0_0_0_999px_var(--hover)]"
           >

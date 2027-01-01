@@ -257,7 +257,7 @@ export class PilotReviewsRepository {
         const sequence = (post.comments[0]?.reviewSequence ?? 0) + 1;
         const transition = await advanceReview(tx, { organizationId, profileId }, post, {
           ...approval, userId, sequence, kind: change.caption !== undefined ? 'REVISE' : change.kind,
-          hasClientLink: post.reviewLinks.length > 0,
+          approvalLinks: post.reviewLinks,
         });
         const { caption, ...comment } = change;
         if (transition?.internal) {

@@ -29,7 +29,7 @@ import {
 import { ApprovalSettings } from './approval-settings';
 import { Pick } from './pick';
 type Draft = {
-  workflow?: { rule: string; stage: string };
+  workflow?: { rule: string; stage: string; clientFirst?: boolean };
   version: string;
   id: string;
   title: string | null;
@@ -164,7 +164,7 @@ function Selection({ initial, list }: { initial: string; list: Draft[] }) {
           </div>
         )}
       </Box>
-      {(!id || id === draft.id) && <Review key={draft.id} post={draft} />}
+      {(!id || id === draft.id) && <Review key={[draft.id, draft.workflow?.rule, draft.workflow?.stage, draft.workflow?.clientFirst].join(':')} post={draft} />}
     </>
   );
 }
@@ -239,7 +239,10 @@ function Preview({ draft }: { draft: Draft }) {
 function Review({ post }: { post: Draft }) {
   const t = useT(),
     { run } = usePanel();
-  const feedbackOnly = !!post.workflow && !['CLIENT', 'FLEX'].includes(post.workflow.rule);
+  const clientFirst = post.workflow?.clientFirst;
+  const feedbackOnly = !!post.workflow && (clientFirst
+    ? !['INTERNAL', 'CHANGES', 'WAITING_OWNER'].includes(post.workflow.stage)
+    : !['CLIENT', 'FLEX'].includes(post.workflow.rule));
   const [comment, comments] = useState(true),
     [approve, approvals] = useState(!feedbackOnly),
     [days, expire] = useState('7'),
@@ -269,7 +272,7 @@ function Review({ post }: { post: Draft }) {
           icon={Link2}
         >
           <p>
-            {feedbackOnly ? t('mb_feedback_only', 'Final approval is internal. This link allows feedback only.') : post.workflow ? t('mb_share_note', 'Editing the post invalidates the private link. The client can approve only after internal review.') : t(
+            {feedbackOnly ? t('mb_feedback_only', 'Final approval is internal. This link allows feedback only.') : clientFirst ? t('ma_first_hint', 'An approval link asks the client to review this post first. A comment-only link does not add a step.') : post.workflow ? t('mb_share_note', 'Editing the post invalidates the private link. The client can approve only after internal review.') : t(
               'ms_editing_the_post_invalidates_the_link_approving_records_a_',
               'Editing the post invalidates the link. Approving records a decision only.',
             )}

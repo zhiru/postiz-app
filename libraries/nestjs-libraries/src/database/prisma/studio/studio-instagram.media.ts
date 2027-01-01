@@ -73,6 +73,17 @@ export const submission = z.strictObject({
   tags: z.array(z.string().min(1).max(150)).max(100).optional(),
 });
 export type Submission = z.infer<typeof submission>;
+
+// From Approvals the caller can choose a time, never supply a new creative.
+export const approvedSubmission = submission.pick({
+  profile: true, request: true, channel: true, when: true,
+}).extend({
+  postId: key,
+  confirmation: z.literal('release-approved-instagram'),
+  version: z.string().regex(/^[0-9a-f]{64}$/),
+  sequence: z.number().int().positive(),
+  policyRevision: z.uuid(),
+});
 type MediaInput = Pick<Submission, 'content' | 'images' | 'settings'>;
 const invalid = () =>
   new BadRequestException(

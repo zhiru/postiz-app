@@ -93,7 +93,7 @@ function media(p: PilotDraft, profileId: string, catalog?: ReviewMedia) {
 }
 
 function preview(p: InternalDraft, profileId: string, catalog?: ReviewMedia, userId?: string) {
-  const workflow = reviewStatus(p, userId, !!p.reviewLinks.length);
+  const workflow = reviewStatus(p, userId, p.reviewLinks);
   const current = version(p);
   const choice = !workflow && p.brandReviewPlan ? undefined : p.comments.find(
     (c) => sameEdition(p, c, current) && c.kind !== 'COMMENT',
@@ -112,6 +112,10 @@ function preview(p: InternalDraft, profileId: string, catalog?: ReviewMedia, use
       process.env.MALI_PRODUCTION !== 'true' &&
       p.publishDate.getTime() > Date.now() + 30000,
     channel: p.integration.profile || p.integration.name,
+    target: workflow?.canRelease && process.env.MALI_INSTAGRAM_DELIVERY === 'true' &&
+      process.env.MALI_PRODUCTION === 'true' && p.integration.profile
+      ? { id: p.integrationId, handle: p.integration.profile.toLowerCase() }
+      : undefined,
     media: media(p, profileId, catalog),
     version: current,
     edition: edition(p),

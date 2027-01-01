@@ -2,7 +2,7 @@
 
 import { useRef, useState, useEffect, useMemo } from 'react';
 import useSWR from 'swr';
-import { ImageIcon, Link2 } from 'lucide-react';
+import { ImageIcon, Link2, Send } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { useT } from '@gitroom/react/translation/get.transation.service.client';
@@ -23,6 +23,7 @@ type Kind = 'APPROVAL' | 'COMMENT' | 'CHANGE_REQUEST' | 'REVISE';
 type Draft = {
   workflow?: {
     rule: string; revision: string; stage: string; clientRequired: boolean;
+    canRelease: boolean; canRetime: boolean; clientFirst: boolean; clientSigned: boolean;
     canApprove: boolean; flexible: boolean; enabled: boolean; expired: boolean;
   };
   id: string;
@@ -34,6 +35,7 @@ type Draft = {
   canSimulate: boolean;
   title: string;
   channel: string;
+  target?: { id: string; handle: string };
   media: { path: string; alt: string; thumbnail?: string }[];
   decision: Kind | 'PENDING';
   simulatedFor: string | null;
@@ -267,6 +269,7 @@ function BrandReviews({ brand, brands }: { brand?: PilotBrand; brands?: PilotBra
             />
           </div>
         )}
+        {notice && <div role="status" aria-live="polite" className={s.notice}>{notice}</div>}
         {error && (
           <p role="alert" className={s.error}>
             {t('mp_offline', 'Unable to refresh. Reconnect before confirming.')}{' '}
@@ -359,9 +362,6 @@ function BrandReviews({ brand, brands }: { brand?: PilotBrand; brands?: PilotBra
                 );
               })}
             </div>
-            <div role="status" aria-live="polite" className={s.notice}>
-              {notice}
-            </div>
             {active && (
               <DraftCard
                 key={active.id}
@@ -383,6 +383,131 @@ function BrandReviews({ brand, brands }: { brand?: PilotBrand; brands?: PilotBra
         </p>
       </div>
     </main>
+  );
+}
+
+const wallTime = (iso: string) =>
+  new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit',
+    day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(new Date(iso)).replace(' ', 'T');
+
+function Release({
+  p, brand, disabled, refresh, notify,
+}: {
+  p: Draft;
+  brand: PilotBrand;
+  disabled: boolean;
+  refresh: () => Promise<void>;
+  notify: (message: string) => void;
+}) {
+  const t = useT();
+  const fetch = useFetch();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [intent, setIntent] = useState<'now' | 'schedule'>('schedule');
+  const [value, setValue] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
+  const flow = p.workflow;
+  const target = p.target;
+  if (!flow?.canRelease || !target) return null;
+  const now = intent === 'now';
+  const publish = t('ma_now', 'Publish now');
+  const schedule = t('schedule', 'Schedule');
+  const invalidTime = t('ma_future', 'Choose a future time in Brasília.');
+  const open = (action: typeof intent) => {
+    setIntent(action);
+    setValue(flow.expired ? '' : wallTime(p.date));
+    setError('');
+    dialog.current?.showModal();
+  };
+  async function release() {
+    if (!flow || !target || disabled || sending.current) return;
+    let when = now ? 'now' : p.date;
+    if (!now) {
+      if (flow.canRetime && value !== wallTime(p.date)) {
+        const local = new Date(value + ':00-03:00');
+        if (!Number.isFinite(+local) || wallTime(local.toISOString()) !== value)
+          return setError(invalidTime);
+        when = local.toISOString();
+      }
+      if (Date.parse(when) <= Date.now() + 60000) return setError(invalidTime);
+    }
+    sending.current = true;
+    setBusy(true);
+    setError('');
+    const unclear = t('ma_unclear', 'Check the calendar before trying again. Delivery was not confirmed.');
+    try {
+      const res = await fetch('/studio/instagram', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', showprofile: brand.id },
+        body: JSON.stringify({
+          confirmation: 'release-approved-instagram',
+          profile: brand.id, postId: p.id, request: crypto.randomUUID(),
+          channel: target, version: p.version, policyRevision: flow.revision,
+          sequence: p.sequence, when,
+        }),
+      });
+      const result = await res.json().catch((): null => null);
+      if (!res.ok || result?.id !== p.id || result?.state !== 'QUEUE') {
+        setError(!res.ok && typeof result?.message === 'string' ? result.message : unclear);
+      } else {
+        dialog.current?.close();
+        notify(now
+          ? t('ma_in_queue', 'Queued for immediate delivery. Check the calendar for the result.')
+          : t('ma_reserved', 'Scheduled. Check the calendar for the result.'));
+      }
+    } catch {
+      setError(unclear);
+    } finally {
+      await refresh().catch(() => {});
+      sending.current = false;
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      {flow.canRetime && (
+        <button className={s.primary} disabled={disabled || busy} onClick={() => open('now')}>
+          <Send size={17} aria-hidden="true" />{publish}
+        </button>
+      )}
+      <button
+        className={flow.canRetime ? undefined : s.primary}
+        disabled={disabled || busy || (!flow.canRetime && flow.expired)}
+        onClick={() => open('schedule')}
+      >
+        <CalendarIcon size={17} />{schedule}
+      </button>
+      <dialog ref={dialog} className={s.modal} aria-labelledby="release-title"
+        onCancel={(e) => { if (busy) e.preventDefault(); }}>
+        <div className={s.detail}>
+          <h2 id="release-title">{now ? publish : schedule}</h2>
+          <button type="button" aria-label={t('mp_close', 'Close')} disabled={busy}
+            onClick={() => dialog.current?.close()}>
+            <CloseIcon size={18} />
+          </button>
+        </div>
+        <strong>{p.title}</strong>
+        <p>{brand.name} · Instagram @{target.handle}</p>
+        {now
+          ? <p className={s.banner}>{t('ma_real', 'This sends the approved version to Instagram immediately.')}</p>
+          : flow.canRetime ? (
+            <label>
+              {t('mp_zone', 'Brasília time')}
+              <input type="datetime-local" value={value} required disabled={busy}
+                onChange={(e) => { setValue(e.target.value); setError(''); }} />
+            </label>
+          ) : <p>{formatDate(p.date)} · {t('mp_zone', 'Brasília time')}</p>}
+        {error && <p role="alert" className={s.error}>{error}</p>}
+        <button type="button" className={s.primary}
+          disabled={busy || disabled || (!now && !value)}
+          onClick={() => void release()}>
+          {now ? t('ma_send', 'Confirm publication now') : t('ma_schedule', 'Confirm schedule')}
+        </button>
+      </dialog>
+    </>
   );
 }
 
@@ -413,7 +538,8 @@ function DraftCard({
     value: string;
     version: string;
   } | null>(null);
-  const simulate = process.env.NEXT_PUBLIC_MALI_PRODUCTION !== 'true' && confirm && p.canSimulate;
+  const production = process.env.NEXT_PUBLIC_MALI_PRODUCTION === 'true';
+  const simulate = !production && confirm && p.canSimulate;
   const [failed, setFailed] = useState(false);
   const track = useRef<HTMLDivElement>(null);
   const currentSlide = useRef(0);
@@ -430,12 +556,14 @@ function DraftCard({
   const first = flow?.stage === 'INTERNAL' || flow?.stage === 'CHANGES';
   const internal = !!flow && first && (['CLIENT','OWNER'].includes(flow.rule) ||
     (flow.rule === 'FLEX' && (!flow.flexible || route === 'CLIENT')));
-  const willSchedule = !!flow?.enabled && flow.canApprove && !internal && !flow.expired;
+  const willSchedule = production && !!flow?.enabled && flow.canApprove && !internal && !flow.expired;
   const stages: Record<string, string> = {
     WAITING_CLIENT: t('mb_wait_client', 'Waiting for client approval via a private link'),
     WAITING_OWNER: t('mb_wait_owner', 'Waiting for the final approver'),
-    HELD: t('mb_held_item', 'Approved · Scheduling paused'),
-    EXPIRED: t('mb_expired', 'Choose a new time and request approval again.'),
+    HELD: production && flow?.canRelease && p.target ? t('ma_ready', 'Approved. Ready for manual confirmation.') : t('mb_held_item', 'Approved · Scheduling paused'),
+    EXPIRED: production && flow?.canRetime
+      ? t('ma_passed', 'Approved. The original time has passed or is too close. Publish now or pick a new time.')
+      : t('mb_expired', 'Choose a new time and request approval again.'),
     NEEDS_ATTENTION: t('mb_attention', 'Approved. Check the media, channel and date before scheduling.'),
     VALIDATING: t('mb_validate', 'Approval recorded. Validating the time and files.'),
     SCHEDULED: t('mb_slot', 'Scheduled for the reviewed time.'),
@@ -692,12 +820,18 @@ function DraftCard({
         <p className={s.caption}>{p.caption}</p>
         {flow && <>
           {stages[flow.stage] && <p className={s.banner} role="status">{stages[flow.stage]}</p>}
-          {flow.clientRequired && (first || flow.stage.startsWith('WAITING_')) && (
+          {flow.clientFirst && flow.clientRequired && !flow.clientSigned && (
+            <p className={s.banner}>{t('ma_pending', 'The client must approve via the private link before the internal decision.')}</p>
+          )}
+          {flow.clientFirst && flow.clientSigned && flow.stage === 'WAITING_OWNER' && (
+            <p className={s.banner}>{t('ma_signed', 'Client approved. The assigned team member can give final approval.')}</p>
+          )}
+          {flow.clientRequired && !flow.clientFirst && (first || flow.stage.startsWith('WAITING_')) && (
             <p className={s.banner}>
               {['CLIENT','FLEX'].includes(flow.rule) && t('mb_client_assigned', 'A client request is already open. The client must approve via the private link.')}{' '}
               {t('mb_resolve_access', 'A client approval link is still on file. In Brand management, check Client review and revoke any expired or outdated request before proceeding.')}</p>
           )}
-          {first && !flow.canApprove && <p className={s.banner}>{t('mb_internal_only', 'Only the assigned reviewer can complete this step.')}</p>}
+          {first && !flow.canApprove && !(flow.clientFirst && flow.clientRequired) && <p className={s.banner}>{t('mb_internal_only', 'Only the assigned reviewer can complete this step.')}</p>}
           {flow.expired && (first || flow.stage.startsWith('WAITING_')) &&
             <p className={s.banner}>{t('mb_outdated', 'The original time has passed or is too close. No scheduling.')}</p>}
           {flow.flexible && flow.canApprove && <div className={s.picker}>
@@ -723,6 +857,12 @@ function DraftCard({
             <Mark name="chat" />
             {labels.CHANGE_REQUEST}
           </button>
+          {production && brand && p.target && flow?.canRelease && confirm && !p.simulatedFor ? (
+            <Release
+              key={[p.version, p.sequence, flow.revision, p.target.id, p.target.handle, flow.canRetime].join(':')}
+              p={p} brand={brand} notify={notify} refresh={refresh} disabled={failed || offline || busy}
+            />
+          ) : (
           <button
             className={s.primary}
             disabled={failed || offline || !!p.simulatedFor || (flow && !flow.canApprove)}
@@ -733,6 +873,7 @@ function DraftCard({
               ? t('mp_simulated', 'Simulated schedule')
               : labels.APPROVAL}
           </button>
+          )}
         </div>
         <div className={s.detail}>
           <h3>

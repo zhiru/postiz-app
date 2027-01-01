@@ -161,8 +161,12 @@ export class ReviewLinksService {
         'A publicação mudou. Atualize e confira a nova versão antes de compartilhar.',
       );
     const policy = policyFor(draft);
-    if (policy && b.approve && !['CLIENT','FLEX'].includes(policy.rule))
+    if (policy && b.approve && !policy.clientFirst && !['CLIENT','FLEX'].includes(policy.rule))
       throw new ConflictException('Esta marca exige aprovação final interna. Gere um link para comentários.');
+    const workflow = reviewStatus(draft);
+    if (b.approve && workflow?.clientFirst &&
+        !['INTERNAL', 'CHANGES', 'WAITING_OWNER'].includes(workflow.stage))
+      throw new ConflictException('Peça ajustes antes de solicitar outra aprovação.');
     const files = localReviewMedia(draft);
     if (files.some((f) => !f.path))
       throw new BadRequestException(
@@ -275,8 +279,10 @@ export class ReviewLinksService {
           sequence,
           media: media.map(({ alt, video }) => ({ alt, video })),
           comment: link.allowComment,
-          approve: link.allowApprove && (!workflow || workflow.stage === 'WAITING_CLIENT'),
-          waiting: !!(link.allowApprove && workflow && ['INTERNAL','CHANGES'].includes(workflow.stage)),
+          approve: link.allowApprove && (!workflow || workflow.stage === 'WAITING_CLIENT' ||
+            (workflow.clientFirst && (['INTERNAL', 'CHANGES'].includes(workflow.stage) ||
+              (workflow.stage === 'WAITING_OWNER' && link.id !== p.brandReviewPlan?.reviewLinkId)))),
+          waiting: !!(link.allowApprove && workflow && !workflow.clientFirst && ['INTERNAL','CHANGES'].includes(workflow.stage)),
           automatic: !!(link.allowApprove && workflow?.stage === 'WAITING_CLIENT' && workflow.enabled && !workflow.expired),
           expiresAt: link.expiresAt,
           history: p.comments

@@ -132,13 +132,13 @@ describe('composer: a published post', () => {
 });
 
 describe('composer: closing and the customer selector', () => {
-  it('asks before closing, an empty composer too', () => {
+  it('checks for unsaved edits before asking on X or Escape', () => {
     const askClose = manage.slice(
       manage.indexOf('const askClose = useCallback('),
       manage.indexOf('const deletePost = useCallback(')
     );
-    assert.doesNotMatch(askClose, /nothingToLose/);
-    assert.match(askClose, /await deleteDialog\(/);
+    assert.match(askClose, /!hasComposerChanges\([\s\S]*?\|\|[\s\S]*?await deleteDialog\(/);
+    assert.match(askClose, /useModalDismiss\(askClose\)/);
   });
 
   it('hides the customer selector on a saved post', () => {

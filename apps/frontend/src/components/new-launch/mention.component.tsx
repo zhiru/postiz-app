@@ -240,7 +240,8 @@ export const suggestion = (
 
         onKeyDown(props: any) {
           if (props.event.key === 'Escape') {
-            component.destroy();
+            // Suggestion will call onExit. Keep this key out of the composer.
+            props.event.stopPropagation();
 
             return true;
           }

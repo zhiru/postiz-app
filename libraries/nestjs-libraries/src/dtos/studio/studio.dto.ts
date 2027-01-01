@@ -76,6 +76,9 @@ export const brandInput = z.discriminatedUnion('action', [
     action: z.literal('review-policy'), profileId: id, revision: z.uuid().nullable(),
     rule: z.enum(['MANUAL','MANAGER','OWNER','CLIENT','FLEX']),
     reviewerId: id.nullable(), finalId: id.nullable(),
+    additionalReviewerIds: z.array(id).max(49).optional(),
+    additionalFinalIds: z.array(id).max(49).optional(),
+    clientFirst: z.boolean().optional(),
   }),
   z.strictObject({ action: z.literal('preview-page'), profileId: id, url: required(2048) }),
   z.strictObject({

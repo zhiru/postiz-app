@@ -15,7 +15,7 @@ import {
   type StudioRepository,
 } from '../studio/studio.repository';
 import type { PilotDraft } from './pilot-reviews.repository';
-import { binding } from './review-version';
+import { binding, sameEdition } from './review-version';
 
 type Decision = Extract<BrandInput, { action: 'review-policy' }>;
 export type ApprovalInput = {
@@ -26,7 +26,7 @@ export type ApprovalInput = {
 type Action = ApprovalInput & {
   userId?: string;
   linkId?: string;
-  hasClientLink?: boolean;
+  approvalLinks?: { id: string }[];
   sequence: number;
   kind?: string;
 };
@@ -83,6 +83,47 @@ export function eligible(s: BrandScope) {
   } satisfies Prisma.ProfileMemberWhereInput;
 }
 
+function members(id?: string | null, others: string[] = []) {
+  return id ? [id, ...others] : [];
+}
+
+function reviewers(policy: BrandReviewPolicy) {
+  return members(policy.reviewerId, policy.additionalReviewerIds);
+}
+
+function finals(policy: BrandReviewPolicy) {
+  return members(policy.finalId, policy.additionalFinalIds);
+}
+
+export function assignedPublisher(policy: BrandReviewPolicy, userId: string) {
+  return (policy.rule === 'OWNER' ? finals(policy) : reviewers(policy)).includes(userId);
+}
+
+// Recheck the people who actually approved. An inactive alternate can't sign
+// and doesn't invalidate a different, still-authorized person's decision.
+export async function verifyParticipants(
+  tx: Prisma.TransactionClient,
+  s: BrandScope,
+  policy: BrandReviewPolicy,
+  plan: BrandReviewPlan,
+  userId: string,
+) {
+  if (!plan.operatorId || !assignedPublisher(policy, plan.operatorId) ||
+      !assignedPublisher(policy, userId) ||
+      (policy.rule === 'FLEX' ? !['CLIENT', 'MANAGER'].includes(plan.route) : policy.rule !== plan.route))
+    throw new ForbiddenException();
+  const ids = new Set([plan.operatorId, userId]);
+  if (plan.route === 'OWNER') {
+    // Before multiple assignees, the only possible first signer was reviewerId.
+    const first = plan.firstReviewerId || (!policy.additionalReviewerIds?.length && policy.reviewerId);
+    if (!first || !reviewers(policy).includes(first) || finals(policy).includes(first)) throw stale();
+    ids.add(first);
+  }
+  if (await tx.profileMember.count({
+    where: { ...eligible(s), userId: { in: [...ids] } },
+  }) !== ids.size) throw new ForbiddenException();
+}
+
 export async function readPolicy(store: StudioRepository, s: ActorScope) {
   if (!['OWNER', 'MANAGER'].includes(s.role)) return;
   const [policy, people] = await Promise.all([
@@ -98,6 +139,9 @@ export async function readPolicy(store: StudioRepository, s: ActorScope) {
     revision: policy?.revision || null,
     reviewerId: policy?.reviewerId || null,
     finalId: policy?.finalId || null,
+    additionalReviewerIds: policy?.additionalReviewerIds || [],
+    additionalFinalIds: policy?.additionalFinalIds || [],
+    clientFirst: !!policy?.clientFirst,
     enabled: automaticReviews(),
     canEdit: people.some((u) => u.userId === s.userId && u.role === 'OWNER'),
     people: people.map((u) => ({ id: u.userId, name: u.user.name || u.role })),
@@ -116,26 +160,34 @@ export async function setPolicy(
       where: eligible(s),
       select: { role: true, userId: true },
     });
-    const { rule, reviewerId, finalId } = b;
+    const { rule, reviewerId, finalId, additionalReviewerIds = [],
+      additionalFinalIds = [], clientFirst = false } = b;
+    const first = members(reviewerId, additionalReviewerIds);
+    const last = members(finalId, additionalFinalIds);
+    const all = [...first, ...last];
     if (
       !people.some((p) => p.userId === s.userId && p.role === 'OWNER') ||
-      (rule === 'MANUAL'
-        ? !!reviewerId
-        : !people.some((p) => p.userId === reviewerId)) ||
-      (rule === 'OWNER'
-        ? reviewerId === finalId || !people.some((p) => p.userId === finalId)
-        : !!finalId)
+      (rule === 'MANUAL') !== !reviewerId ||
+      (rule === 'OWNER') !== !!finalId ||
+      (clientFirst && rule !== 'MANAGER') ||
+      (!reviewerId && additionalReviewerIds.length) ||
+      (!finalId && additionalFinalIds.length) ||
+      new Set(all).size !== all.length ||
+      all.some((id) => !people.some((p) => p.userId === id))
     )
       throw new ForbiddenException(
         'Escolha responsáveis habilitados e diferentes para as duas etapas.',
       );
     const prior = await tx.brandReviewPolicy.findFirst({ where: brand(s) });
     if ((prior?.revision ?? null) !== b.revision) throw stale();
-    if (
-      prior?.rule === rule &&
-      prior.reviewerId === reviewerId &&
-      prior.finalId === finalId
-    )
+    // An older single-select tab must not silently drop other reviewers.
+    if (prior && ((prior.additionalReviewerIds.length && !b.additionalReviewerIds) ||
+        (prior.additionalFinalIds.length && !b.additionalFinalIds) ||
+        (prior.clientFirst && b.clientFirst === undefined))) throw stale();
+    const same = (a: string[], b: string[]) =>
+      a.length === b.length && a.every((id) => b.includes(id));
+    if (prior && prior.rule === rule && prior.clientFirst === clientFirst &&
+        same(reviewers(prior), first) && same(finals(prior), last))
       return { saved: true };
     const inProgress = await tx.brandReviewPlan.findFirst({
       where: {
@@ -160,6 +212,9 @@ export async function setPolicy(
       rule,
       reviewerId,
       finalId,
+      additionalReviewerIds,
+      additionalFinalIds,
+      clientFirst,
       updatedBy: s.userId,
       revision: randomUUID(),
     };
@@ -200,28 +255,49 @@ export function currentPlan(p: PilotDraft, policy: BrandReviewPolicy) {
     : undefined;
 }
 
+export function clientSigned(p: PilotDraft, plan: BrandReviewPlan, links: { id: string }[]) {
+  if (!plan.reviewLinkId || !links.some((l) => l.id === plan.reviewLinkId)) return false;
+  const guest = p.comments.find((c) =>
+    c.reviewLinkId === plan.reviewLinkId && c.kind !== 'COMMENT');
+  return !!guest && guest.kind === 'APPROVAL' && !guest.simulatedFor &&
+    sameEdition(p, guest) && (plan.stage !== 'WAITING_OWNER' || guest.reviewSequence === plan.sequence);
+}
+
 export function reviewStatus(
   p: PilotDraft,
   userId?: string,
-  hasClientLink = false,
+  links: { id: string }[] = [],
 ) {
   const rule = policyFor(p);
   if (!rule) return;
   const plan = currentPlan(p, rule);
   const stage = plan?.stage || 'INTERNAL';
   const start = stage === 'INTERNAL' || stage === 'CHANGES';
-  const canApprove =
-    !!userId &&
-    (start
-      ? userId === rule.reviewerId &&
+  const hasClientLink = links.length > 0;
+  const signed = !!(rule.clientFirst && plan && clientSigned(p, plan, links));
+  const canApprove = !!userId && (
+    start
+      ? reviewers(rule).includes(userId) &&
         (!hasClientLink || ['CLIENT', 'FLEX'].includes(rule.rule))
-      : stage === 'WAITING_OWNER' && userId === rule.finalId && !hasClientLink);
+      : stage === 'WAITING_OWNER' && (rule.clientFirst
+        ? signed && reviewers(rule).includes(userId)
+        : finals(rule).includes(userId) && !hasClientLink)
+  );
+  const canRelease = !!userId && assignedPublisher(rule, userId) &&
+    ['HELD', 'EXPIRED', 'NEEDS_ATTENTION'].includes(stage) &&
+    p.integration.providerIdentifier === 'instagram' &&
+    (!hasClientLink || !!(plan && clientSigned(p, plan, links))) &&
+    (!plan?.reviewLinkId || hasClientLink);
   return {
     stage,
     rule: rule.rule,
     revision: rule.revision,
     canApprove,
     clientRequired: hasClientLink,
+    clientFirst: rule.clientFirst,
+    clientSigned: signed,
+    canRelease,
+    canRetime: canRelease && !hasClientLink && rule.rule === 'MANAGER' && !plan?.reviewLinkId,
     flexible: start && rule.rule === 'FLEX' && !hasClientLink,
     enabled: automaticReviews() && p.integration.providerIdentifier === 'instagram',
     expired: +p.publishDate <= Date.now() + 60000,
@@ -260,7 +336,7 @@ export async function advanceReview(
   const save = async (
     data: Pick<
       BrandReviewPlan,
-      'stage' | 'route' | 'operatorId' | 'reviewLinkId'
+      'stage' | 'route' | 'operatorId' | 'reviewLinkId' | 'firstReviewerId'
     >,
   ) => {
     const record = {
@@ -281,6 +357,7 @@ export async function advanceReview(
   if (a.kind === 'REVISE' || a.kind === 'CHANGE_REQUEST') {
     await save({
       stage: 'CHANGES',
+      firstReviewerId: null,
       route: policy.rule,
       operatorId: null,
       reviewLinkId: null,
@@ -288,8 +365,7 @@ export async function advanceReview(
     return;
   }
   if (a.kind !== 'APPROVAL') throw stale();
-  const reviewerId = policy.reviewerId;
-  if (!reviewerId) throw stale();
+  if (!policy.reviewerId) throw stale();
   const first = !plan || plan.stage === 'CHANGES';
   const route = first
     ? policy.rule === 'FLEX'
@@ -297,14 +373,29 @@ export async function advanceReview(
       : policy.rule
     : plan.route;
   if (a.route && (!first || policy.rule !== 'FLEX')) throw stale();
-  if (a.hasClientLink && route !== 'CLIENT')
+  if (!a.linkId && a.policyRevision !== policy.revision) throw stale();
+
+  // Optional customer-first review is requested by an approval link on this
+  // edition. The guest has no publishing authority, even in automatic mode.
+  if (a.linkId && policy.clientFirst && route === 'MANAGER') {
+    if (a.userId || a.confirmSchedule ||
+        (!first && (plan.stage !== 'WAITING_OWNER' || plan.reviewLinkId === a.linkId))) throw stale();
+    await save({
+      route, stage: 'WAITING_OWNER', operatorId: null,
+      firstReviewerId: null, reviewLinkId: a.linkId,
+    });
+    return;
+  }
+  const links = a.approvalLinks || [];
+  const guestFirst = !!(policy.clientFirst && route === 'MANAGER' &&
+    plan?.stage === 'WAITING_OWNER' && clientSigned(p, plan, links));
+  if (links.length && route !== 'CLIENT' && !guestFirst)
     throw new ConflictException(
       'Já existe um pedido de aprovação do cliente. Confira o link.',
     );
-  if (!a.linkId && a.policyRevision !== policy.revision) throw stale();
 
-  if (first) {
-    if (a.linkId || a.userId !== reviewerId)
+  if (first || guestFirst) {
+    if (a.linkId || !a.userId || !reviewers(policy).includes(a.userId))
       throw new ForbiddenException(
         'Esta etapa é do responsável pela revisão interna.',
       );
@@ -314,33 +405,31 @@ export async function advanceReview(
         'Aguardando a aprovação do cliente pelo link.',
       );
   } else if (plan.stage === 'WAITING_OWNER' && route === 'OWNER') {
-    if (
-      a.linkId ||
-      a.userId !== policy.finalId ||
-      reviewerId === policy.finalId
-    )
+    if (a.linkId || !a.userId || !finals(policy).includes(a.userId) ||
+        a.userId === plan.operatorId)
       throw new ForbiddenException();
   } else throw stale();
 
-  const ids = [reviewerId];
-  if (route === 'OWNER') {
-    if (!policy.finalId || policy.finalId === reviewerId) throw stale();
-    ids.push(policy.finalId);
-  }
-  if (
-    (await tx.profileMember.count({
-      where: { ...eligible(scope), userId: { in: ids } },
-    })) !== ids.length
-  )
+  const reviewerId = first || guestFirst ? a.userId : plan.operatorId;
+  if (!reviewerId || !reviewers(policy).includes(reviewerId)) throw stale();
+  const ids = new Set([reviewerId]);
+  if (a.userId) ids.add(a.userId);
+  if (await tx.profileMember.count({
+    where: { ...eligible(scope), userId: { in: [...ids] } },
+  }) !== ids.size)
     throw new ForbiddenException(
       'Os responsáveis precisam de acesso ativo a esta marca.',
     );
   if (first && (route === 'CLIENT' || route === 'OWNER')) {
     const client = route === 'CLIENT';
+    if (!client && !await tx.profileMember.count({
+      where: { ...eligible(scope), userId: { in: finals(policy), not: reviewerId } },
+    })) throw new ForbiddenException();
     await save({
       route,
       stage: client ? 'WAITING_CLIENT' : 'WAITING_OWNER',
       operatorId: reviewerId,
+      firstReviewerId: reviewerId,
       reviewLinkId: null,
     });
     return {
@@ -363,7 +452,8 @@ export async function advanceReview(
     route,
     stage,
     operatorId: a.userId || reviewerId,
-    reviewLinkId: a.linkId || null,
+    firstReviewerId: reviewerId,
+    reviewLinkId: guestFirst ? plan!.reviewLinkId : a.linkId || null,
   });
   if (stage === 'VALIDATING')
     return {

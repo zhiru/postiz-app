@@ -334,7 +334,7 @@ span.avatar {
   border-block: 1px solid var(--border);
   margin-bottom: 14px;
 }
-.actions button,
+.actions > button,
 .modal .primary {
   min-height: 48px;
   padding: 6px 12px;
@@ -349,7 +349,7 @@ span.avatar {
   flex: 1.25;
   border-color: transparent;
 }
-.actions .primary:disabled {
+.actions > .primary:disabled {
   background: var(--okSoft);
   color: var(--text);
   opacity: 1;
@@ -418,7 +418,10 @@ span.avatar {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.modal input,
 .modal textarea {
+  min-width: 0;
+  max-width: 100%;
   background: var(--bg);
   border: 1px solid var(--border);
   font: inherit;
@@ -513,7 +516,7 @@ span.avatar {
       calc(10px + env(safe-area-inset-bottom));
     margin: 0;
   }
-  .actions button {
+  .actions > button {
     padding: 6px 8px;
     font-size: 14px;
   }
@@ -540,7 +543,7 @@ span.avatar {
   .steps {
     padding-inline: 2px;
   }
-  .actions button {
+  .actions > button {
     font-size: 13px;
   }
   .status {

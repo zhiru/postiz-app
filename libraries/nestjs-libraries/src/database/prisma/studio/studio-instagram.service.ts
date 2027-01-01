@@ -15,8 +15,8 @@ import type { PostsService } from '../posts/posts.service';
 import { z } from 'zod';
 import { Prisma, Post } from '../generated/client';
 import { PilotDraft, reviewFields } from '../posts/pilot-reviews.repository';
-import { binding, sameEdition } from '../posts/review-version';
-import { automaticReviews, currentPlan, eligible, policyFor, type Receipt } from '../posts/brand-review';
+import { binding, sameEdition, version } from '../posts/review-version';
+import { automaticReviews, clientSigned, currentPlan, policyFor, reviewStatus, verifyParticipants, type Receipt } from '../posts/brand-review';
 import {
   ActorScope,
   brand,
@@ -30,6 +30,7 @@ import {
   publisher,
 } from './studio-story.service';
 import {
+  approvedSubmission,
   describe,
   fromRow,
   key,
@@ -191,13 +192,17 @@ function matchApproval(
 ) {
   const active = p.reviewLinks.filter((x) => x.allowApprove);
   const decision = p.comments.find((c) => c.kind !== 'COMMENT');
+  const policy = policyFor(p);
+  const plan = policy && currentPlan(p, policy);
+  const clientFirst = !!(policy?.clientFirst && plan?.reviewLinkId);
+  if (clientFirst && (!plan || !clientSigned(p, plan, active))) throw review();
   if (!active.length && !decision) return;
   const old = fromRow(p);
   if (
     !decision ||
     decision.kind !== 'APPROVAL' ||
     !sameEdition(p, decision) ||
-    (active.length && !active.some((x) => x.id === decision.reviewLinkId)) ||
+    (active.length && !clientFirst && !active.some((x) => x.id === decision.reviewLinkId)) ||
     p.publishDate.getTime() !== date.getTime() ||
     JSON.stringify(describe(old)) !== JSON.stringify(describe(b)) ||
     JSON.stringify(old.images.map(comparable)) !==
@@ -399,6 +404,27 @@ export class StudioInstagramService implements OnModuleInit, OnModuleDestroy {
   ) {
     if (!deliveriesEnabled() || !liveStoryAccess(s))
       throw new ForbiddenException();
+    const release = approvedSubmission.safeParse(raw).data;
+    if (release) {
+      if (receipt || release.profile !== s.profileId) throw new ForbiddenException();
+      const draft = await this.store.read.post.findFirst({
+        where: {
+          ...brand(s), ...ready, id: release.postId, state: 'DRAFT',
+          integrationId: release.channel.id, publishClaim: null,
+        },
+        select: reviewState(s.organizationId),
+      });
+      if (!draft || version(draft) !== release.version) throw changed();
+      const status = reviewStatus(draft, s.userId, draft.reviewLinks.filter(l => l.allowApprove));
+      if (!status?.canRelease || status.revision !== release.policyRevision ||
+          draft.comments[0]?.reviewSequence !== release.sequence) throw review();
+      raw = {
+        ...fromRow(draft),
+        profile: s.profileId, postId: draft.id, revision: draft.updatedAt.toISOString(),
+        request: release.request, when: release.when, channel: release.channel,
+        confirmation: 'publish-instagram',
+      };
+    }
     const parsed = submission.safeParse(raw);
     if (!parsed.success) throw checkEditor();
     const b = parsed.data;
@@ -491,32 +517,38 @@ export class StudioInstagramService implements OnModuleInit, OnModuleDestroy {
         )
           throw changed();
         if (p.publishClaim?.split(':')[3] === b.request) throw changed();
+        if (!p.integration) throw review();
         const stamp = reviewStamp(p);
         if (p.publishClaim && p.publishClaim.split(':')[5] !== stamp)
           throw review();
-        matchApproval(p, b, date);
+        // Re-read after validating media. A new decision, policy, guest request
+        // or edit between the confirmation and reservation invalidates the action.
         const rule = policyFor(p);
-        if (receipt && !rule) throw review();
+        if ((receipt || release) && !rule) throw review();
+        const status = release && reviewStatus(p, s.userId, p.reviewLinks.filter(l => l.allowApprove));
+        if (release && (!status?.canRelease || p.publishClaim ||
+            release.version !== version(p) || release.policyRevision !== status.revision ||
+            release.sequence !== p.comments[0]?.reviewSequence ||
+            (release.when === 'now' ? !status.canRetime : +date <= Date.now() + 60000))) throw review();
+        matchApproval(p, b, status?.canRetime ? p.publishDate : date);
         if (rule && p.state !== 'DRAFT') throw review();
         if (rule) {
           const plan = currentPlan(p, rule);
           const decision = p.comments.find(c => c.kind !== 'COMMENT');
           if (!plan || !decision || decision.kind !== 'APPROVAL' || decision.simulatedFor ||
-            +plan.slot !== +date || !plan.operatorId || plan.sequence !== decision.reviewSequence ||
+            +plan.slot !== +p.publishDate || !plan.operatorId || plan.sequence !== decision.reviewSequence ||
             (plan.route === 'CLIENT' ? (!plan.reviewLinkId || plan.reviewLinkId !== decision.reviewLinkId)
               : plan.operatorId !== decision.userId)) throw review();
           if (receipt) {
             if (!automaticReviews() || plan.stage !== 'VALIDATING' || plan.operatorId !== s.userId ||
               plan.sequence !== receipt.sequence || plan.revision !== receipt.revision ||
               +date <= Date.now() + 60000 || p.publishClaim) throw review();
-          } else if (!['HELD','NEEDS_ATTENTION'].includes(plan.stage)) throw review();
-          if (!rule.reviewerId || !await tx.profileMember.findFirst({
-            where: { ...eligible(s), userId: rule.reviewerId }, select: { id: true },
-          })) throw review();
-          await this.operator(tx, s, plan.operatorId);
+          } else if (!['HELD', 'NEEDS_ATTENTION'].includes(plan.stage) &&
+            !(plan.stage === 'EXPIRED' && status?.canRetime)) throw review();
+          await verifyParticipants(tx, s, rule, plan, s.userId);
           await tx.brandReviewPlan.update({
             where: { ...brand(s), postId: id, revision: plan.revision, sequence: plan.sequence, stage: plan.stage },
-            data: { stage: 'SCHEDULED' },
+            data: { stage: 'SCHEDULED', slot: date },
           });
         } else if (receipt || (p.state === 'DRAFT' && p.brandReviewPlan)) throw review();
         data.publishClaim = claim + ':' + stamp + ':' + creative(job);
@@ -752,8 +784,7 @@ export class StudioInstagramService implements OnModuleInit, OnModuleDestroy {
             if (!rule || plan.revision !== rule.revision || plan.stage !== 'SCHEDULED' ||
               plan.organizationId !== s.organizationId || plan.profileId !== s.profileId ||
               +plan.slot !== +row.publishDate || !plan.operatorId || !rule.reviewerId) throw review();
-            await this.operator(tx, s, plan.operatorId);
-            await this.operator(tx, s, rule.reviewerId);
+            await verifyParticipants(tx, s, rule, plan, userId);
           }
           if (
             current?.integration.profile?.toLowerCase() !== channel.handle ||
