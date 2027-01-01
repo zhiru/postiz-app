@@ -2,7 +2,7 @@
 
 | Documento | Como interpretar |
 | --- | --- |
-| [Migração do Mali Posts](../plans/PLAN-migration.md) | Plano em andamento. Leia as pendências antes de afirmar que um serviço foi substituído. |
+| [Migração do Mali Posts](../plans/PLAN-migration.md) | Conferência de 1º de janeiro de 2027, restauração isolada e dependências para retirar a origem. |
 | [Organização da documentação](../activities/ACTIVITY-20261226-documentation.md) | Registro do trabalho de documentação, separado do estado do serviço. |
 | [Entrega dos canais e do ChatGPT](../activities/ACTIVITY-20261226-channels.md) | Revisões conferidas, provas e limites desta etapa. |
 | [Migração das 25 ferramentas](../activities/ACTIVITY-20261226-chatgpt-tools.md) | Catálogo de 43 ferramentas, bloqueios do conector e alcance das provas. |
